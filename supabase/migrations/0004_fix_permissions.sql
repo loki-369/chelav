@@ -18,3 +18,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON ROUTINES TO anon, authenticated, service_role;
+
+-- 6. Ensure non-partial unique index exists for dedup_hash matching ON CONFLICT specifications
+CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_dedup_full
+  ON public.transactions (user_id, account_id, dedup_hash);

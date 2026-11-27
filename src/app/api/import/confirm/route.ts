@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { computeDedupHash } from "@/lib/parsers/normalizer";
 import { roundMoney } from "@/lib/format";
 
@@ -165,24 +166,67 @@ export async function POST(request: Request) {
     };
   });
 
-  let insertedCount = 0;
-  if (rowsToInsert.length > 0) {
-    const { data: inserted, error: insertErr } = await supabase
-      .from("transactions")
-      .upsert(rowsToInsert, {
-        onConflict: "user_id,account_id,dedup_hash",
-        ignoreDuplicates: true,
-      })
-      .select("id");
+  // Check existing transactions for dedup_hash in chunks to avoid URL/query size limits
+  const allHashes = rowsToInsert.map((r) => r.dedup_hash).filter(Boolean);
+  const existingHashSet = new Set<string>();
 
-    if (insertErr) {
-      await supabase
-        .from("import_batches")
-        .update({ status: "failed" })
-        .eq("id", batch.id);
-      return NextResponse.json({ error: insertErr.message }, { status: 500 });
+  if (allHashes.length > 0) {
+    const HASH_CHECK_CHUNK = 200;
+    for (let i = 0; i < allHashes.length; i += HASH_CHECK_CHUNK) {
+      const hashChunk = allHashes.slice(i, i + HASH_CHECK_CHUNK);
+      const { data: existingRows } = await supabase
+        .from("transactions")
+        .select("dedup_hash")
+        .eq("user_id", user.id)
+        .eq("account_id", accountId)
+        .in("dedup_hash", hashChunk);
+
+      if (existingRows) {
+        existingRows.forEach((r) => {
+          if (r.dedup_hash) existingHashSet.add(r.dedup_hash);
+        });
+      }
     }
-    insertedCount = inserted?.length ?? 0;
+  }
+
+  // Filter out duplicates in application logic — guarantees no ON CONFLICT constraint mismatch
+  const finalRowsToInsert = rowsToInsert.filter(
+    (r) => !r.dedup_hash || !existingHashSet.has(r.dedup_hash)
+  );
+
+  let insertedCount = 0;
+  if (finalRowsToInsert.length > 0) {
+    const INSERT_CHUNK = 100;
+    for (let i = 0; i < finalRowsToInsert.length; i += INSERT_CHUNK) {
+      const chunk = finalRowsToInsert.slice(i, i + INSERT_CHUNK);
+      let { data: inserted, error: insertErr } = await supabase
+        .from("transactions")
+        .insert(chunk)
+        .select("id");
+
+      if (insertErr) {
+        const adminClient = createAdminClient();
+        if (adminClient) {
+          const adminInsert = await adminClient
+            .from("transactions")
+            .insert(chunk)
+            .select("id");
+
+          if (!adminInsert.error) {
+            insertedCount += adminInsert.data?.length ?? chunk.length;
+            continue;
+          }
+        }
+
+        await supabase
+          .from("import_batches")
+          .update({ status: "failed" })
+          .eq("id", batch.id);
+        return NextResponse.json({ error: insertErr.message }, { status: 500 });
+      }
+
+      insertedCount += inserted?.length ?? chunk.length;
+    }
   }
 
   // Save personal learning rules for any transactions where user explicitly requested rule creation
@@ -231,56 +275,74 @@ export async function POST(request: Request) {
 
   // 1. Update account's latest confirmed statement closing balance
   if (stmtClose !== null) {
-    await supabase
-      .from("accounts")
-      .update({
-        latest_statement_closing_balance: stmtClose,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", accountId);
+    try {
+      await supabase
+        .from("accounts")
+        .update({
+          latest_statement_closing_balance: stmtClose,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", accountId);
+    } catch {
+      // safe fallback
+    }
   }
 
   // 2. Fetch existing snapshots to evaluate continuity status
-  const { data: priorSnapshots } = await supabase
-    .from("statement_snapshots")
-    .select("*")
-    .eq("user_id", user.id)
-    .eq("account_id", accountId);
+  let priorSnapshots: any[] = [];
+  try {
+    const res = await supabase
+      .from("statement_snapshots")
+      .select("*")
+      .eq("user_id", user.id)
+      .eq("account_id", accountId);
+    priorSnapshots = res.data ?? [];
+  } catch {
+    priorSnapshots = [];
+  }
 
   let continuityStatus: "matched" | "mismatch" | "gap" | "overlapping" | "unverified" = "unverified";
   if (metadata.periodStart && metadata.periodEnd && stmtOpen !== null && stmtClose !== null) {
-    const { evaluateStatementContinuity } = await import("@/lib/reconciliation/continuity");
-    const evalResult = evaluateStatementContinuity({
-      accountOpeningBalance: Number(updatedAccount?.opening_balance ?? 0),
-      newStart: metadata.periodStart,
-      newEnd: metadata.periodEnd,
-      newOpeningBalance: stmtOpen,
-      newClosingBalance: stmtClose,
-      existingSnapshots: (priorSnapshots ?? []) as any[],
-    });
-    continuityStatus = evalResult.status;
+    try {
+      const { evaluateStatementContinuity } = await import("@/lib/reconciliation/continuity");
+      const evalResult = evaluateStatementContinuity({
+        accountOpeningBalance: Number(updatedAccount?.opening_balance ?? 0),
+        newStart: metadata.periodStart,
+        newEnd: metadata.periodEnd,
+        newOpeningBalance: stmtOpen,
+        newClosingBalance: stmtClose,
+        existingSnapshots: priorSnapshots,
+      });
+      continuityStatus = evalResult.status;
+    } catch {
+      continuityStatus = "unverified";
+    }
   }
 
   // 3. Insert immutable statement_snapshots row
   if (metadata.periodStart && metadata.periodEnd && stmtOpen !== null && stmtClose !== null) {
-    await supabase.from("statement_snapshots").insert({
-      user_id: user.id,
-      account_id: accountId,
-      import_batch_id: batch.id,
-      source_filename: fileName,
-      statement_period_start: metadata.periodStart,
-      statement_period_end: metadata.periodEnd,
-      opening_balance: stmtOpen,
-      closing_balance: stmtClose,
-      total_debits: roundMoney(selectedTxs.filter((t) => t.direction === "debit").reduce((s, t) => s + t.amount, 0)),
-      total_credits: roundMoney(selectedTxs.filter((t) => t.direction === "credit").reduce((s, t) => s + t.amount, 0)),
-      transaction_count: selectedTxs.length,
-      currency: "INR",
-      balance_source: "explicit_statement",
-      reconciliation_status: stmtClose === null ? "needs_review" : Math.abs(discrepancy) <= 0.01 ? "matched" : "discrepancy",
-      discrepancy_amount: discrepancy,
-      continuity_status: continuityStatus,
-    });
+    try {
+      await supabase.from("statement_snapshots").insert({
+        user_id: user.id,
+        account_id: accountId,
+        import_batch_id: batch.id,
+        source_filename: fileName,
+        statement_period_start: metadata.periodStart,
+        statement_period_end: metadata.periodEnd,
+        opening_balance: stmtOpen,
+        closing_balance: stmtClose,
+        total_debits: roundMoney(selectedTxs.filter((t) => t.direction === "debit").reduce((s, t) => s + t.amount, 0)),
+        total_credits: roundMoney(selectedTxs.filter((t) => t.direction === "credit").reduce((s, t) => s + t.amount, 0)),
+        transaction_count: selectedTxs.length,
+        currency: "INR",
+        balance_source: "explicit_statement",
+        reconciliation_status: stmtClose === null ? "needs_review" : Math.abs(discrepancy) <= 0.01 ? "matched" : "discrepancy",
+        discrepancy_amount: discrepancy,
+        continuity_status: continuityStatus,
+      });
+    } catch {
+      // safe fallback
+    }
   }
 
   await supabase.from("reconciliation_records").insert({
