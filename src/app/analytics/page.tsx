@@ -1,0 +1,260 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  Tooltip,
+} from "recharts";
+import { AppShell } from "@/components/AppShell";
+import { formatDateShort, formatINR } from "@/lib/format";
+
+interface AnalyticsData {
+  period: string;
+  startDate: string;
+  endDate: string;
+  totalIncome: number;
+  totalExpenses: number;
+  netCashFlow: number;
+  avgDailySpending: number;
+  categoryBreakdown: { name: string; total: number }[];
+  dailySpending: { date: string; total: number }[];
+  topMerchants: { name: string; total: number; count: number }[];
+  accounts: { id: string; name: string; current_balance: number }[];
+  observations: string[];
+}
+
+export default function AnalyticsPage() {
+  const [period, setPeriod] = useState<"week" | "month" | "year">("month");
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [data, setData] = useState<AnalyticsData | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const loadAnalytics = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/analytics?month=${month}&period=${period}`);
+      if (res.ok) setData(await res.json());
+    } finally {
+      setLoading(false);
+    }
+  }, [month, period]);
+
+  useEffect(() => {
+    loadAnalytics();
+  }, [loadAnalytics]);
+
+  const maxCat = data?.categoryBreakdown[0]?.total || 1;
+
+  return (
+    <AppShell
+      title="Analytics"
+      rightSlot={
+        period !== "week" ? (
+          <input
+            type="month"
+            value={month}
+            onChange={(e) => setMonth(e.target.value)}
+            aria-label="Select month"
+            className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]"
+          />
+        ) : null
+      }
+    >
+      <div className="space-y-6">
+        {/* Period Switcher */}
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[var(--surface-subtle)] max-w-xs">
+          {(["week", "month", "year"] as const).map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => setPeriod(p)}
+              className={`py-1.5 text-xs font-medium rounded-md capitalize ${
+                period === p
+                  ? "bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border)]"
+                  : "text-[var(--text-secondary)]"
+              }`}
+            >
+              {p}
+            </button>
+          ))}
+        </div>
+
+        {loading && !data ? (
+          <div className="space-y-4 animate-pulse">
+            <div className="h-20 rounded-lg bg-[var(--surface-subtle)]" />
+            <div className="h-44 rounded-lg bg-[var(--surface-subtle)]" />
+          </div>
+        ) : data ? (
+          <>
+            {/* Summary Metrics */}
+            <section className="grid grid-cols-2 md:grid-cols-4 gap-4 pb-6 border-b border-[var(--border)]">
+              <div>
+                <div className="text-[11px] text-[var(--text-secondary)]">Income</div>
+                <div className="mt-0.5 text-base font-semibold tabular-nums text-[var(--income)]">
+                  {formatINR(data.totalIncome)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[var(--text-secondary)]">Expenses</div>
+                <div className="mt-0.5 text-base font-semibold tabular-nums">
+                  {formatINR(data.totalExpenses)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[var(--text-secondary)]">Net flow</div>
+                <div
+                  className={`mt-0.5 text-base font-semibold tabular-nums ${
+                    data.netCashFlow >= 0
+                      ? "text-[var(--income)]"
+                      : "text-[var(--expense)]"
+                  }`}
+                >
+                  {formatINR(data.netCashFlow, { showSign: true })}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[var(--text-secondary)]">Avg daily</div>
+                <div className="mt-0.5 text-base font-semibold tabular-nums">
+                  {formatINR(data.avgDailySpending)}
+                </div>
+              </div>
+            </section>
+
+            {/* Factual Observations */}
+            {data.observations.length > 0 && (
+              <section className="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-1.5">
+                <h2 className="text-xs uppercase tracking-wider text-[var(--text-secondary)]">
+                  Observations
+                </h2>
+                {data.observations.map((obs, i) => (
+                  <p key={i} className="text-xs text-[var(--text-primary)] leading-relaxed">
+                    • {obs}
+                  </p>
+                ))}
+              </section>
+            )}
+
+            {/* Daily Spending Chart */}
+            {data.dailySpending.length > 0 && (
+              <section className="pb-6 border-b border-[var(--border)]">
+                <h2 className="text-xs uppercase tracking-wider text-[var(--text-secondary)] mb-3">
+                  Daily spending
+                </h2>
+                <div className="h-44 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={data.dailySpending}>
+                      <XAxis
+                        dataKey="date"
+                        tickFormatter={(v) => String(v).slice(8)}
+                        tick={{ fontSize: 10, fill: "var(--text-tertiary)" }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        formatter={(val: number) => [formatINR(val), "Spent"]}
+                        labelFormatter={(l) => formatDateShort(String(l))}
+                        contentStyle={{
+                          backgroundColor: "var(--surface)",
+                          border: "1px solid var(--border)",
+                          borderRadius: "8px",
+                          fontSize: "12px",
+                        }}
+                      />
+                      <Bar dataKey="total" fill="var(--accent)" radius={[3, 3, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </section>
+            )}
+
+            {/* Category Breakdown */}
+            <section className="pb-6 border-b border-[var(--border)]">
+              <h2 className="text-xs uppercase tracking-wider text-[var(--text-secondary)] mb-3">
+                Category breakdown
+              </h2>
+              {data.categoryBreakdown.length === 0 ? (
+                <p className="text-xs text-[var(--text-secondary)]">
+                  No expenses recorded for this period.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {data.categoryBreakdown.map((c) => {
+                    const pct = Math.max(3, Math.round((c.total / maxCat) * 100));
+                    return (
+                      <div key={c.name}>
+                        <div className="flex justify-between text-xs mb-1">
+                          <span>{c.name}</span>
+                          <span className="tabular-nums font-medium">
+                            {formatINR(c.total)}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-[var(--surface-subtle)] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[var(--accent)]"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Top Merchants */}
+            {data.topMerchants.length > 0 && (
+              <section className="pb-6 border-b border-[var(--border)]">
+                <h2 className="text-xs uppercase tracking-wider text-[var(--text-secondary)] mb-2">
+                  Top merchants
+                </h2>
+                <div className="divide-y divide-[var(--border)]">
+                  {data.topMerchants.map((m) => (
+                    <div
+                      key={m.name}
+                      className="py-2.5 flex items-center justify-between text-xs"
+                    >
+                      <div>
+                        <span className="font-medium text-sm">{m.name}</span>
+                        <span className="text-[var(--text-secondary)] ml-2">
+                          {m.count} txn{m.count > 1 ? "s" : ""}
+                        </span>
+                      </div>
+                      <span className="tabular-nums font-medium text-sm">
+                        {formatINR(m.total)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Account Balances */}
+            {data.accounts.length > 0 && (
+              <section>
+                <h2 className="text-xs uppercase tracking-wider text-[var(--text-secondary)] mb-2">
+                  Accounts
+                </h2>
+                <div className="divide-y divide-[var(--border)]">
+                  {data.accounts.map((a) => (
+                    <div
+                      key={a.id}
+                      className="py-2.5 flex items-center justify-between text-sm"
+                    >
+                      <span>{a.name}</span>
+                      <span className="tabular-nums font-medium">
+                        {formatINR(a.current_balance)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
+        ) : null}
+      </div>
+    </AppShell>
+  );
+}

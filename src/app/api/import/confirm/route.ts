@@ -1,0 +1,253 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+import { computeDedupHash } from "@/lib/parsers/normalizer";
+import { roundMoney } from "@/lib/format";
+
+const ConfirmTransactionSchema = z.object({
+  txDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  amount: z.number().positive().finite(),
+  direction: z.enum(["debit", "credit"]),
+  txType: z.enum([
+    "expense",
+    "income",
+    "internal_transfer",
+    "external_transfer",
+    "cash_withdrawal",
+    "cash_deposit",
+    "refund",
+    "reversal",
+    "bank_charge",
+    "investment",
+    "loan_repayment",
+    "credit_card_payment",
+    "unknown",
+  ]),
+  merchantName: z.string().max(120),
+  description: z.string().min(1).max(200),
+  originalNarration: z.string().max(1000).nullable().optional(),
+  referenceNumber: z.string().max(80).nullable().optional(),
+  runningBalance: z.number().finite().nullable().optional(),
+  suggestedCategory: z.string().min(1).max(80),
+  confidenceScore: z.number().int().min(0).max(100),
+  confidenceLevel: z.enum(["high", "moderate", "low"]),
+  isManualCategory: z.boolean().optional(),
+  createRule: z.boolean().optional(),
+  selected: z.boolean(),
+  isDuplicate: z.boolean(),
+});
+
+const ConfirmImportSchema = z.object({
+  accountId: z.string().uuid(),
+  fileName: z.string().min(1).max(200),
+  metadata: z.object({
+    bankName: z.string().max(120).optional(),
+    fileType: z.enum(["pdf", "xlsx", "csv"]),
+    periodStart: z.string().nullable().optional(),
+    periodEnd: z.string().nullable().optional(),
+    openingBalance: z.number().nullable().optional(),
+    closingBalance: z.number().nullable().optional(),
+  }),
+  transactions: z.array(ConfirmTransactionSchema).min(1),
+});
+
+export async function POST(request: Request) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const body = await request.json().catch(() => null);
+  const parsed = ConfirmImportSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Invalid import confirmation payload", details: parsed.error.flatten() },
+      { status: 400 }
+    );
+  }
+
+  const { accountId, fileName, metadata, transactions } = parsed.data;
+
+  // Verify account belongs to user
+  const { data: account, error: accErr } = await supabase
+    .from("accounts")
+    .select("id, current_balance")
+    .eq("id", accountId)
+    .eq("user_id", user.id)
+    .single();
+
+  if (accErr || !account) {
+    return NextResponse.json({ error: "Target account not found" }, { status: 404 });
+  }
+
+  // Load categories map (name.toLowerCase() -> id)
+  const { data: cats } = await supabase
+    .from("categories")
+    .select("id, name")
+    .or(`user_id.is.null,user_id.eq.${user.id}`);
+
+  const catByName = new Map<string, string>();
+  for (const c of cats ?? []) {
+    catByName.set(c.name.toLowerCase(), c.id);
+  }
+
+  const selectedTxs = transactions.filter((t) => t.selected);
+  const skippedCount = transactions.length - selectedTxs.length;
+  const duplicateCount = transactions.filter((t) => t.isDuplicate && !t.selected).length;
+
+  // Create import batch
+  const { data: batch, error: batchErr } = await supabase
+    .from("import_batches")
+    .insert({
+      user_id: user.id,
+      account_id: accountId,
+      source_filename: fileName,
+      file_type: metadata.fileType,
+      bank_name: metadata.bankName ?? null,
+      statement_period_start: metadata.periodStart ?? null,
+      statement_period_end: metadata.periodEnd ?? null,
+      opening_balance: metadata.openingBalance ?? null,
+      closing_balance: metadata.closingBalance ?? null,
+      total_extracted: transactions.length,
+      imported_count: 0,
+      skipped_count: skippedCount,
+      duplicate_count: duplicateCount,
+      status: "pending",
+    })
+    .select()
+    .single();
+
+  if (batchErr || !batch) {
+    return NextResponse.json(
+      { error: batchErr?.message || "Failed to create import batch" },
+      { status: 500 }
+    );
+  }
+
+  // Prepare rows for idempotent upsert (ignoreDuplicates on dedup_hash)
+  const rowsToInsert = selectedTxs.map((t) => {
+    const catId =
+      catByName.get(t.suggestedCategory.toLowerCase()) ??
+      catByName.get("uncategorised") ??
+      null;
+
+    const dedupHash = computeDedupHash({
+      txDate: t.txDate,
+      amount: t.amount,
+      direction: t.direction,
+      referenceNumber: t.referenceNumber ?? null,
+      narration: t.originalNarration || t.description,
+    });
+
+    return {
+      user_id: user.id,
+      account_id: accountId,
+      category_id: catId,
+      import_batch_id: batch.id,
+      tx_date: t.txDate,
+      amount: roundMoney(t.amount),
+      direction: t.direction,
+      tx_type: t.txType,
+      merchant_name: t.merchantName,
+      description: t.description,
+      original_narration: t.originalNarration ?? null,
+      reference_number: t.referenceNumber ?? null,
+      running_balance: t.runningBalance ?? null,
+      confidence_score: t.confidenceScore,
+      confidence_level: t.confidenceLevel,
+      is_manual_category: Boolean(t.isManualCategory),
+      is_reconciled: true,
+      dedup_hash: dedupHash,
+    };
+  });
+
+  let insertedCount = 0;
+  if (rowsToInsert.length > 0) {
+    const { data: inserted, error: insertErr } = await supabase
+      .from("transactions")
+      .upsert(rowsToInsert, {
+        onConflict: "user_id,account_id,dedup_hash",
+        ignoreDuplicates: true,
+      })
+      .select("id");
+
+    if (insertErr) {
+      await supabase
+        .from("import_batches")
+        .update({ status: "failed" })
+        .eq("id", batch.id);
+      return NextResponse.json({ error: insertErr.message }, { status: 500 });
+    }
+    insertedCount = inserted?.length ?? 0;
+  }
+
+  // Save personal learning rules for any transactions where user explicitly requested rule creation
+  const ruleRows = selectedTxs
+    .filter((t) => t.createRule && t.merchantName)
+    .map((t) => {
+      const catId = catByName.get(t.suggestedCategory.toLowerCase());
+      if (!catId) return null;
+      return {
+        user_id: user.id,
+        pattern: t.merchantName,
+        match_type: "contains",
+        category_id: catId,
+        tx_type: t.txType,
+        priority: 10,
+        is_active: true,
+      };
+    })
+    .filter((r): r is NonNullable<typeof r> => r !== null);
+
+  if (ruleRows.length > 0) {
+    await supabase.from("transaction_rules").insert(ruleRows);
+  }
+
+  // Update batch as completed
+  await supabase
+    .from("import_batches")
+    .update({
+      imported_count: insertedCount,
+      skipped_count: transactions.length - insertedCount,
+      status: "completed",
+    })
+    .eq("id", batch.id);
+
+  // Fetch updated account balance & record reconciliation
+  const { data: updatedAccount } = await supabase
+    .from("accounts")
+    .select("current_balance")
+    .eq("id", accountId)
+    .single();
+
+  const calcBal = Number(updatedAccount?.current_balance ?? account.current_balance);
+  const stmtClose = metadata.closingBalance ?? null;
+  const discrepancy = stmtClose !== null ? roundMoney(calcBal - stmtClose) : 0;
+
+  await supabase.from("reconciliation_records").insert({
+    user_id: user.id,
+    account_id: accountId,
+    batch_id: batch.id,
+    statement_opening_balance: metadata.openingBalance ?? null,
+    statement_closing_balance: stmtClose,
+    calculated_closing_balance: calcBal,
+    discrepancy_amount: discrepancy,
+    matched_count: duplicateCount,
+    missing_count: insertedCount,
+    duplicate_count: duplicateCount,
+    uncertain_count: selectedTxs.filter((t) => t.confidenceLevel === "low").length,
+    status: stmtClose === null ? "pending" : Math.abs(discrepancy) <= 0.01 ? "matched" : "discrepancy",
+  });
+
+  return NextResponse.json({
+    batchId: batch.id,
+    importedCount: insertedCount,
+    skippedCount: transactions.length - insertedCount,
+    duplicateCount,
+    calculatedBalance: calcBal,
+  });
+}

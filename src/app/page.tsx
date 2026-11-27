@@ -1,0 +1,332 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { ArrowRight, Upload, ChevronDown, ChevronUp } from "lucide-react";
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  Tooltip,
+} from "recharts";
+import { AppShell } from "@/components/AppShell";
+import { QuickAddSheet } from "@/components/QuickAddSheet";
+import { formatDateShort, formatINR } from "@/lib/format";
+import type { Account, Category, Transaction } from "@/types/finance";
+
+interface AnalyticsSummary {
+  consolidatedBalance: number;
+  totalIncome: number;
+  totalExpenses: number;
+  netCashFlow: number;
+  categoryBreakdown: { name: string; total: number }[];
+  dailySpending: { date: string; total: number }[];
+  accounts: { id: string; name: string; current_balance: number; is_included_in_total: boolean }[];
+}
+
+export default function HomePage() {
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
+  const [recentTx, setRecentTx] = useState<Transaction[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showBalanceInfo, setShowBalanceInfo] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [anaRes, txRes, accRes, catRes] = await Promise.all([
+        fetch(`/api/analytics?month=${month}&period=month`),
+        fetch(`/api/transactions?month=${month}&pageSize=6`),
+        fetch("/api/accounts"),
+        fetch("/api/categories"),
+      ]);
+
+      if (anaRes.ok) setSummary(await anaRes.json());
+      if (txRes.ok) {
+        const d = await txRes.json();
+        setRecentTx(d.transactions ?? []);
+      }
+      if (accRes.ok) {
+        const d = await accRes.json();
+        setAccounts(d.accounts ?? []);
+      }
+      if (catRes.ok) {
+        const d = await catRes.json();
+        setCategories(d.categories ?? []);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [month]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const maxCategoryTotal = summary?.categoryBreakdown[0]?.total || 1;
+  const includedAccounts =
+    summary?.accounts.filter((a) => a.is_included_in_total) ?? [];
+
+  return (
+    <AppShell
+      title="CHELAV"
+      onQuickAdd={() => setQuickAddOpen(true)}
+      rightSlot={
+        <input
+          type="month"
+          value={month}
+          onChange={(e) => setMonth(e.target.value)}
+          aria-label="Select month"
+          className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)]"
+        />
+      }
+    >
+      {loading && !summary ? (
+        <div className="space-y-6 animate-pulse">
+          <div className="h-24 rounded-lg bg-[var(--surface-subtle)]" />
+          <div className="h-40 rounded-lg bg-[var(--surface-subtle)]" />
+          <div className="h-48 rounded-lg bg-[var(--surface-subtle)]" />
+        </div>
+      ) : (
+        <div className="space-y-7">
+          {/* Available Balance */}
+          <section className="pb-6 border-b border-[var(--border)]">
+            <div className="flex items-center justify-between">
+              <span className="text-xs uppercase tracking-wider text-[var(--text-secondary)]">
+                Available balance
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowBalanceInfo((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <span>{includedAccounts.length} accounts</span>
+                {showBalanceInfo ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+
+            <div className="mt-1.5 text-3xl font-semibold tracking-tight tabular-nums">
+              {formatINR(summary?.consolidatedBalance ?? 0)}
+            </div>
+
+            {showBalanceInfo && (
+              <div className="mt-3 pt-3 border-t border-[var(--border)] space-y-1.5">
+                {includedAccounts.length === 0 ? (
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    No accounts added yet. Add an account in More → Accounts or import a statement.
+                  </p>
+                ) : (
+                  includedAccounts.map((a) => (
+                    <div
+                      key={a.id}
+                      className="flex items-center justify-between text-xs"
+                    >
+                      <span className="text-[var(--text-secondary)]">{a.name}</span>
+                      <span className="tabular-nums font-medium">
+                        {formatINR(a.current_balance)}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Monthly Cash Flow Row */}
+            <div className="grid grid-cols-3 gap-4 mt-5 pt-4 border-t border-[var(--border)]">
+              <div>
+                <div className="text-[11px] text-[var(--text-secondary)]">Income</div>
+                <div className="mt-0.5 text-sm font-medium tabular-nums text-[var(--income)]">
+                  {formatINR(summary?.totalIncome ?? 0)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[var(--text-secondary)]">Expenses</div>
+                <div className="mt-0.5 text-sm font-medium tabular-nums">
+                  {formatINR(summary?.totalExpenses ?? 0)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[var(--text-secondary)]">Net flow</div>
+                <div
+                  className={`mt-0.5 text-sm font-medium tabular-nums ${
+                    (summary?.netCashFlow ?? 0) >= 0
+                      ? "text-[var(--income)]"
+                      : "text-[var(--expense)]"
+                  }`}
+                >
+                  {formatINR(summary?.netCashFlow ?? 0, { showSign: true })}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Empty State CTA */}
+          {accounts.length === 0 && recentTx.length === 0 && (
+            <section className="p-5 rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+              <h2 className="text-sm font-medium">Get started with CHELAV</h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                Upload your bank statement (PDF, XLSX, or CSV) or create an account to start tracking your finances.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Link
+                  href="/import"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-medium"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Import statement
+                </Link>
+                <Link
+                  href="/more"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs font-medium"
+                >
+                  Manage accounts
+                </Link>
+              </div>
+            </section>
+          )}
+
+          {/* Spending Overview by Category */}
+          {summary && summary.categoryBreakdown.length > 0 && (
+            <section className="pb-6 border-b border-[var(--border)]">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-xs uppercase tracking-wider text-[var(--text-secondary)]">
+                  Spending overview
+                </h2>
+                <Link
+                  href="/analytics"
+                  className="text-xs text-[var(--accent)] inline-flex items-center gap-1"
+                >
+                  Analytics <ArrowRight className="w-3 h-3" />
+                </Link>
+              </div>
+
+              <div className="space-y-3">
+                {summary.categoryBreakdown.slice(0, 5).map((cat) => {
+                  const pct = Math.max(4, Math.round((cat.total / maxCategoryTotal) * 100));
+                  return (
+                    <div key={cat.name}>
+                      <div className="flex items-center justify-between text-xs mb-1">
+                        <span className="text-[var(--text-primary)]">{cat.name}</span>
+                        <span className="tabular-nums font-medium">
+                          {formatINR(cat.total)}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-[var(--surface-subtle)] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[var(--accent)]"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Single Useful Spending Trend Chart */}
+          {summary && summary.dailySpending.length > 1 && (
+            <section className="pb-6 border-b border-[var(--border)]">
+              <h2 className="text-xs uppercase tracking-wider text-[var(--text-secondary)] mb-3">
+                Daily spending trend
+              </h2>
+              <div className="h-36 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={summary.dailySpending}>
+                    <XAxis
+                      dataKey="date"
+                      tickFormatter={(v) => String(v).slice(8)}
+                      tick={{ fontSize: 10, fill: "var(--text-tertiary)" }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      formatter={(val: number) => [formatINR(val), "Spent"]}
+                      labelFormatter={(l) => formatDateShort(String(l))}
+                      contentStyle={{
+                        backgroundColor: "var(--surface)",
+                        border: "1px solid var(--border)",
+                        borderRadius: "8px",
+                        fontSize: "12px",
+                      }}
+                    />
+                    <Bar
+                      dataKey="total"
+                      fill="var(--accent)"
+                      radius={[3, 3, 0, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+          )}
+
+          {/* Recent Transactions */}
+          <section>
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="text-xs uppercase tracking-wider text-[var(--text-secondary)]">
+                Recent transactions
+              </h2>
+              <Link
+                href="/transactions"
+                className="text-xs text-[var(--accent)] inline-flex items-center gap-1"
+              >
+                View all <ArrowRight className="w-3 h-3" />
+              </Link>
+            </div>
+
+            {recentTx.length === 0 ? (
+              <p className="text-xs text-[var(--text-secondary)] py-4">
+                No transactions recorded for this month.
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border)]">
+                {recentTx.map((tx) => (
+                  <div
+                    key={tx.id}
+                    className="py-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium truncate">
+                        {tx.merchant_name || tx.description}
+                      </div>
+                      <div className="text-xs text-[var(--text-secondary)] mt-0.5">
+                        {tx.category_name || "Uncategorised"} · {formatDateShort(tx.tx_date)}
+                      </div>
+                    </div>
+                    <div
+                      className={`text-sm font-medium tabular-nums shrink-0 ${
+                        tx.direction === "credit"
+                          ? "text-[var(--income)]"
+                          : "text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {tx.direction === "credit" ? "+" : "-"}
+                      {formatINR(tx.amount)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      <QuickAddSheet
+        open={quickAddOpen}
+        onClose={() => setQuickAddOpen(false)}
+        accounts={accounts}
+        categories={categories}
+        onSaved={loadData}
+      />
+    </AppShell>
+  );
+}

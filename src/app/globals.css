@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+:root {
+  --bg: #faf9f6;
+  --surface: #ffffff;
+  --surface-subtle: #f3f1ec;
+  --text-primary: #141413;
+  --text-secondary: #6b6b66;
+  --text-tertiary: #999891;
+  --border: #e6e4dd;
+  --border-strong: #d0cdc3;
+  --accent: #0f6b5b;
+  --accent-fg: #ffffff;
+  --accent-soft: #e6f2ef;
+  --income: #0e744b;
+  --income-soft: #e7f5ee;
+  --expense: #b42318;
+  --expense-soft: #fef2f2;
+  --warning: #b45309;
+  --warning-soft: #fef3c7;
+}
+
+.dark {
+  --bg: #0f0f10;
+  --surface: #171719;
+  --surface-subtle: #202023;
+  --text-primary: #f5f5f4;
+  --text-secondary: #9a9a94;
+  --text-tertiary: #6b6b66;
+  --border: #262629;
+  --border-strong: #38383d;
+  --accent: #1a9e86;
+  --accent-fg: #081c18;
+  --accent-soft: #112a25;
+  --income: #34d399;
+  --income-soft: #0e2920;
+  --expense: #f87171;
+  --expense-soft: #2e1515;
+  --warning: #fbbf24;
+  --warning-soft: #2b2110;
+}
+
+@layer base {
+  html {
+    background-color: var(--bg);
+    color: var(--text-primary);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg);
+    color: var(--text-primary);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
