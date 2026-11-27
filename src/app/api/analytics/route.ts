@@ -43,20 +43,41 @@ export async function GET(request: Request) {
     endDate = `${month}-${String(lastDay).padStart(2, "0")}`;
   }
 
-  // Fetch accounts with their associated bank info
-  const [accountsRes, banksRes] = await Promise.all([
-    supabase
-      .from("accounts")
-      .select("id, name, bank_id, bank_name, current_balance, opening_balance, is_included_in_total, is_archived, banks(id, name, code)")
-      .eq("user_id", user.id)
-      .eq("is_archived", false),
-    supabase
-      .from("banks")
-      .select("id, name, code, icon")
-      .eq("user_id", user.id),
-  ]);
+  // Fetch accounts with fallback for missing 0003 columns/tables
+  type AccountRow = {
+    id: string;
+    name: string;
+    bank_id?: string | null;
+    bank_name?: string | null;
+    current_balance: number;
+    opening_balance: number;
+    is_included_in_total: boolean;
+    banks?: { id?: string; name?: string; code?: string | null } | null;
+  };
 
-  const rawAccounts = accountsRes.data ?? [];
+  let rawAccounts: AccountRow[] = [];
+
+  const accountsQuery = await supabase
+    .from("accounts")
+    .select("id, name, bank_id, bank_name, current_balance, opening_balance, is_included_in_total, is_archived, banks(id, name, code)")
+    .eq("user_id", user.id)
+    .eq("is_archived", false);
+
+  if (accountsQuery.error) {
+    const fallbackAccounts = await supabase
+      .from("accounts")
+      .select("id, name, bank_name, current_balance, opening_balance, is_included_in_total")
+      .eq("user_id", user.id);
+    rawAccounts = (fallbackAccounts.data ?? []) as typeof rawAccounts;
+  } else {
+    rawAccounts = (accountsQuery.data ?? []) as typeof rawAccounts;
+  }
+
+  const banksRes = await supabase
+    .from("banks")
+    .select("id, name, code, icon")
+    .eq("user_id", user.id);
+
   const banks = banksRes.data ?? [];
 
   // Determine which accounts are in scope

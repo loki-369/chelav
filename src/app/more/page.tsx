@@ -22,10 +22,15 @@ export default function MorePage() {
   const [accType, setAccType] = useState("bank_savings");
   const [accOpening, setAccOpening] = useState("0");
   const [savingAcc, setSavingAcc] = useState(false);
+  const [errorAcc, setErrorAcc] = useState<string | null>(null);
+  const [successAcc, setSuccessAcc] = useState<string | null>(null);
 
   // New Category form
   const [catName, setCatName] = useState("");
   const [catKind, setCatKind] = useState<"expense" | "income">("expense");
+  const [savingCat, setSavingCat] = useState(false);
+  const [errorCat, setErrorCat] = useState<string | null>(null);
+  const [successCat, setSuccessCat] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     const [accRes, catRes, ruleRes] = await Promise.all([
@@ -53,7 +58,12 @@ export default function MorePage() {
 
   async function handleCreateAccount(e: React.FormEvent) {
     e.preventDefault();
-    if (!accName.trim()) return;
+    setErrorAcc(null);
+    setSuccessAcc(null);
+    if (!accName.trim()) {
+      setErrorAcc("Please enter an account name or label.");
+      return;
+    }
     setSavingAcc(true);
     try {
       const res = await fetch("/api/accounts", {
@@ -66,33 +76,64 @@ export default function MorePage() {
           opening_balance: Number(accOpening) || 0,
         }),
       });
-      if (res.ok) {
-        setAccName("");
-        setAccBank("");
-        setAccOpening("0");
-        loadAll();
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setErrorAcc(data?.error || "Failed to create account. Please try again.");
+        return;
       }
+      setSuccessAcc(`Account "${accName.trim()}" created successfully!`);
+      setAccName("");
+      setAccBank("");
+      setAccOpening("0");
+      await loadAll();
+    } catch {
+      setErrorAcc("Network error occurred while creating account.");
     } finally {
       setSavingAcc(false);
     }
   }
 
   async function handleDeleteAccount(id: string) {
-    await fetch(`/api/accounts/${id}`, { method: "DELETE" });
-    loadAll();
+    try {
+      const res = await fetch(`/api/accounts/${id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        alert(data?.error || "Failed to delete account");
+        return;
+      }
+      loadAll();
+    } catch {
+      alert("Network error deleting account");
+    }
   }
 
   async function handleCreateCategory(e: React.FormEvent) {
     e.preventDefault();
-    if (!catName.trim()) return;
-    const res = await fetch("/api/categories", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: catName.trim(), kind: catKind }),
-    });
-    if (res.ok) {
+    setErrorCat(null);
+    setSuccessCat(null);
+    if (!catName.trim()) {
+      setErrorCat("Please enter a category name.");
+      return;
+    }
+    setSavingCat(true);
+    try {
+      const res = await fetch("/api/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: catName.trim(), kind: catKind }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setErrorCat(data?.error || "Failed to create category.");
+        return;
+      }
+      setSuccessCat(`Category "${catName.trim()}" created!`);
       setCatName("");
-      loadAll();
+      await loadAll();
+    } catch {
+      setErrorCat("Network error while creating category.");
+    } finally {
+      setSavingCat(false);
     }
   }
 
@@ -152,53 +193,85 @@ export default function MorePage() {
             </div>
           )}
 
+          {errorAcc && (
+            <div className="p-2.5 rounded-lg text-xs bg-red-500/10 border border-red-500/20 text-red-400">
+              {errorAcc}
+            </div>
+          )}
+
+          {successAcc && (
+            <div className="p-2.5 rounded-lg text-xs bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+              {successAcc}
+            </div>
+          )}
+
           <form
             onSubmit={handleCreateAccount}
-            className="grid grid-cols-1 md:grid-cols-4 gap-2.5 pt-2"
+            className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5 pt-2"
           >
-            <input
-              type="text"
-              placeholder="Account name (e.g. Indian Bank)"
-              value={accName}
-              onChange={(e) => setAccName(e.target.value)}
-              className="px-3 py-2 text-xs rounded-lg border border-[var(--border)] bg-[var(--surface)]"
-              required
-            />
-            <input
-              type="text"
-              placeholder="Bank name (optional)"
-              value={accBank}
-              onChange={(e) => setAccBank(e.target.value)}
-              className="px-3 py-2 text-xs rounded-lg border border-[var(--border)] bg-[var(--surface)]"
-            />
-            <select
-              value={accType}
-              onChange={(e) => setAccType(e.target.value)}
-              className="px-3 py-2 text-xs rounded-lg border border-[var(--border)] bg-[var(--surface)]"
-            >
-              <option value="bank_savings">Savings Account</option>
-              <option value="bank_current">Current Account</option>
-              <option value="cash_wallet">Cash Wallet</option>
-              <option value="credit_card">Credit Card</option>
-              <option value="other">Other</option>
-            </select>
-            <div className="flex gap-2">
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                Account Name / Label
+              </label>
               <input
-                type="number"
-                step="0.01"
-                placeholder="Opening ₹"
-                value={accOpening}
-                onChange={(e) => setAccOpening(e.target.value)}
-                className="w-28 px-3 py-2 text-xs tabular-nums rounded-lg border border-[var(--border)] bg-[var(--surface)]"
+                type="text"
+                placeholder="e.g. Main Account / Salary"
+                value={accName}
+                onChange={(e) => setAccName(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                required
               />
-              <button
-                type="submit"
-                disabled={savingAcc}
-                className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-medium cursor-pointer"
+            </div>
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                Bank Name (optional)
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. Indian Bank, SBI, HDFC"
+                value={accBank}
+                onChange={(e) => setAccBank(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                Account Type
+              </label>
+              <select
+                value={accType}
+                onChange={(e) => setAccType(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
               >
-                <Plus className="w-3.5 h-3.5" />
-                Add
-              </button>
+                <option value="bank_savings">Savings Account</option>
+                <option value="bank_current">Current Account</option>
+                <option value="cash_wallet">Cash Wallet</option>
+                <option value="credit_card">Credit Card</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                Opening Balance
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="0.00"
+                  value={accOpening}
+                  onChange={(e) => setAccOpening(e.target.value)}
+                  className="w-28 px-3 py-2 text-xs tabular-nums rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+                <button
+                  type="submit"
+                  disabled={savingAcc}
+                  className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {savingAcc ? "Adding..." : "Add"}
+                </button>
+              </div>
             </div>
           </form>
         </section>
@@ -208,6 +281,19 @@ export default function MorePage() {
           <h2 className="text-xs uppercase tracking-wider text-[var(--text-secondary)]">
             Custom Categories
           </h2>
+
+          {errorCat && (
+            <div className="p-2.5 rounded-lg text-xs bg-red-500/10 border border-red-500/20 text-red-400">
+              {errorCat}
+            </div>
+          )}
+
+          {successCat && (
+            <div className="p-2.5 rounded-lg text-xs bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+              {successCat}
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-1.5">
             {categories
               .filter((c) => !c.is_system)
@@ -226,21 +312,22 @@ export default function MorePage() {
               placeholder="New category name"
               value={catName}
               onChange={(e) => setCatName(e.target.value)}
-              className="flex-1 px-3 py-2 text-xs rounded-lg border border-[var(--border)] bg-[var(--surface)]"
+              className="flex-1 px-3 py-2 text-xs rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)]"
             />
             <select
               value={catKind}
               onChange={(e) => setCatKind(e.target.value as "expense" | "income")}
-              className="px-2.5 py-2 text-xs rounded-lg border border-[var(--border)] bg-[var(--surface)]"
+              className="px-2.5 py-2 text-xs rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)]"
             >
               <option value="expense">Expense</option>
               <option value="income">Income</option>
             </select>
             <button
               type="submit"
-              className="px-3 py-2 rounded-lg border border-[var(--border)] text-xs font-medium cursor-pointer"
+              disabled={savingCat}
+              className="px-3 py-2 rounded-lg border border-[var(--border)] text-xs font-medium cursor-pointer disabled:opacity-50"
             >
-              Add
+              {savingCat ? "Adding..." : "Add"}
             </button>
           </form>
         </section>

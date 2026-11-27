@@ -122,7 +122,7 @@ export default function ImportPage() {
           name,
           bank_name: parsed.metadata.bankName,
           account_number_masked: parsed.metadata.accountNumberMasked || null,
-          account_type: "savings",
+          account_type: "bank_savings",
           opening_balance: parsed.metadata.openingBalance ?? 0,
           opening_balance_date: parsed.metadata.periodStart || null,
         }),

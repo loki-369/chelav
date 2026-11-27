@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import type { Account, Category } from "@/types/finance";
 
@@ -27,6 +27,16 @@ export function QuickAddSheet({
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!accountId && accounts.length > 0) {
+      setAccountId(accounts[0].id);
+    }
+    if (!toAccountId && accounts.length > 1) {
+      const other = accounts.find((a) => a.id !== (accountId || accounts[0]?.id));
+      if (other) setToAccountId(other.id);
+    }
+  }, [accounts, accountId, toAccountId]);
 
   if (!open) return null;
 

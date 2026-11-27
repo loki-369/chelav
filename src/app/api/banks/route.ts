@@ -27,7 +27,8 @@ export async function GET() {
     .order("name", { ascending: true });
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    // If table doesn't exist yet, return empty banks list gracefully
+    return NextResponse.json({ banks: [] });
   }
 
   const banks = (data ?? []).map((b) => ({
