@@ -72,6 +72,7 @@ export function parseIndianBankText(
 
   const metadata: StatementMetadata = {
     bankName: "Indian Bank",
+    bankCode: "IDIB",
     fileType: "pdf",
     accountNumberMasked: maskAccountNumber(accNoMatch?.[1]),
     accountHolder: holderMatch?.[1]?.trim() ?? null,
@@ -82,6 +83,8 @@ export function parseIndianBankText(
     closingBalance: endBalMatch ? parseAmount(endBalMatch[1]) : null,
     totalDebits: totalDebitsMatch ? parseAmount(totalDebitsMatch[1]) : null,
     totalCredits: totalCreditsMatch ? parseAmount(totalCreditsMatch[1]) : null,
+    balanceSource: openBalMatch && endBalMatch ? "explicit_statement" : "derived_running_balance",
+    confidenceScore: 98,
     pageCount,
   };
 

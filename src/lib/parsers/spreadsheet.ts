@@ -190,7 +190,7 @@ export function parseXlsxBuffer(buffer: Buffer, fileName: string): RawParseOutpu
   }
 
   if (/reconciliation/i.test(fileName) || wb.SheetNames.some((s) => s.includes("Nov"))) {
-    bankName = "Money Manager / Indian Bank Reconciliation";
+    bankName = "Indian Bank Reconciliation";
   }
 
   const dates = allTransactions.map((t) => t.txDate).sort();
@@ -201,18 +201,40 @@ export function parseXlsxBuffer(buffer: Buffer, fileName: string): RawParseOutpu
     allTransactions.filter((t) => t.direction === "credit").reduce((s, t) => s + t.amount, 0)
   );
 
+  // Check if first and last transaction have running balances to derive statement opening & closing
+  const sortedByDate = [...allTransactions].sort((a, b) => a.txDate.localeCompare(b.txDate));
+  let derivedOpening: number | null = null;
+  let derivedClosing: number | null = null;
+  let balanceSource: "explicit_statement" | "derived_running_balance" | "derived_arithmetic" = "derived_arithmetic";
+
+  const firstWithBal = sortedByDate.find((t) => t.runningBalance !== null);
+  const lastWithBal = [...sortedByDate].reverse().find((t) => t.runningBalance !== null);
+
+  if (firstWithBal && firstWithBal.runningBalance !== null) {
+    derivedOpening = roundMoney(
+      firstWithBal.runningBalance + (firstWithBal.direction === "debit" ? firstWithBal.amount : -firstWithBal.amount)
+    );
+    balanceSource = "derived_running_balance";
+  }
+  if (lastWithBal && lastWithBal.runningBalance !== null) {
+    derivedClosing = lastWithBal.runningBalance;
+  }
+
   const metadata: StatementMetadata = {
     bankName,
+    bankCode: bankName.includes("Indian Bank") ? "IDIB" : null,
     fileType: "xlsx",
     accountNumberMasked: null,
     accountHolder: null,
     currency: "INR",
     periodStart: dates[0] ?? null,
     periodEnd: dates[dates.length - 1] ?? null,
-    openingBalance: null,
-    closingBalance: null,
+    openingBalance: derivedOpening,
+    closingBalance: derivedClosing,
     totalDebits,
     totalCredits,
+    balanceSource,
+    confidenceScore: derivedClosing !== null ? 90 : 70,
   };
 
   return { metadata, transactions: allTransactions, warnings };

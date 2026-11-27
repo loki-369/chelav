@@ -35,6 +35,8 @@ export default function ImportPage() {
   const [rows, setRows] = useState<ParsedTransaction[]>([]);
   const [filterMode, setFilterMode] = useState<"all" | "attention">("all");
   const [importing, setImporting] = useState(false);
+  const [newAccountName, setNewAccountName] = useState("");
+  const [creatingInlineAccount, setCreatingInlineAccount] = useState(false);
   const [importResult, setImportResult] = useState<{
     importedCount: number;
     skippedCount: number;
@@ -71,11 +73,6 @@ export default function ImportPage() {
   }, [loadInitial]);
 
   async function handleFileSelect(file: File) {
-    if (!selectedAccountId) {
-      setError("Please create or select a target account first (in More → Accounts).");
-      return;
-    }
-
     setError(null);
     setImportResult(null);
     setParsed(null);
@@ -85,7 +82,9 @@ export default function ImportPage() {
     try {
       const formData = new FormData();
       formData.append("file", file);
-      formData.append("accountId", selectedAccountId);
+      if (selectedAccountId) {
+        formData.append("accountId", selectedAccountId);
+      }
 
       const res = await fetch("/api/import/parse", {
         method: "POST",
@@ -101,10 +100,46 @@ export default function ImportPage() {
 
       setParsed(json);
       setRows(json.transactions ?? []);
+      if (json.resolvedAccountId) {
+        setSelectedAccountId(json.resolvedAccountId);
+      }
       setStage(null);
     } catch {
       setError("Network error while processing statement.");
       setStage(null);
+    }
+  }
+
+  async function handleCreateDetectedAccount() {
+    if (!parsed) return;
+    setCreatingInlineAccount(true);
+    try {
+      const name = newAccountName.trim() || `${parsed.metadata.bankName} Account`;
+      const res = await fetch("/api/accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          bank_name: parsed.metadata.bankName,
+          account_number_masked: parsed.metadata.accountNumberMasked || null,
+          account_type: "savings",
+          opening_balance: parsed.metadata.openingBalance ?? 0,
+          opening_balance_date: parsed.metadata.periodStart || null,
+        }),
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        const acc = json.account;
+        setAccounts((prev) => [...prev, acc]);
+        setSelectedAccountId(acc.id);
+        setNewAccountName("");
+      } else {
+        const errJson = await res.json();
+        setError(errJson.error || "Failed to create account");
+      }
+    } finally {
+      setCreatingInlineAccount(false);
     }
   }
 
@@ -276,6 +311,48 @@ export default function ImportPage() {
         {/* Review & Reconciliation Section */}
         {parsed && (
           <section className="space-y-4 pt-2 border-t border-[var(--border)]">
+            {/* Account Detection & Linking Prompt */}
+            {!selectedAccountId && (
+              <div className="p-4 rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)]/50 space-y-3">
+                <div className="text-xs font-medium text-[var(--warning)]">
+                  Account detected from statement: {parsed.metadata.bankName} {parsed.metadata.accountNumberMasked || ""}
+                </div>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Link this statement to an existing account, or create a new account in one click.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={selectedAccountId}
+                    onChange={(e) => setSelectedAccountId(e.target.value)}
+                    className="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs"
+                  >
+                    <option value="">Select existing account...</option>
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name} ({formatINR(a.current_balance)})
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-xs text-[var(--text-tertiary)]">or</span>
+                  <input
+                    type="text"
+                    placeholder={`e.g. ${parsed.metadata.bankName} Savings`}
+                    value={newAccountName}
+                    onChange={(e) => setNewAccountName(e.target.value)}
+                    className="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={creatingInlineAccount}
+                    onClick={handleCreateDetectedAccount}
+                    className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-medium disabled:opacity-50 cursor-pointer"
+                  >
+                    {creatingInlineAccount ? "Creating..." : "Create & Link Account"}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Reconciliation Summary */}
             <div className="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-3">
               <div className="flex items-center justify-between">
@@ -289,40 +366,61 @@ export default function ImportPage() {
                       : ""}
                   </div>
                 </div>
-                <span
-                  className={`text-[11px] px-2 py-0.5 rounded font-medium ${
-                    parsed.balanceCheck.passed
-                      ? "bg-[var(--income-soft)] text-[var(--income)]"
-                      : "bg-[var(--warning-soft)] text-[var(--warning)]"
-                  }`}
-                >
-                  {parsed.balanceCheck.passed ? "Balance Verified" : "Check Balance"}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-[11px] px-2 py-0.5 rounded font-medium ${
+                      parsed.balanceCheck.passed
+                        ? "bg-[var(--income-soft)] text-[var(--income)]"
+                        : "bg-[var(--warning-soft)] text-[var(--warning)]"
+                    }`}
+                  >
+                    {parsed.balanceCheck.passed ? "Balance Verified" : "Check Balance"}
+                  </span>
+                  {(parsed as any).continuity && (
+                    <span
+                      className={`text-[11px] px-2 py-0.5 rounded font-medium ${
+                        (parsed as any).continuity.status === "matched"
+                          ? "bg-[var(--income-soft)] text-[var(--income)]"
+                          : (parsed as any).continuity.status === "mismatch"
+                            ? "bg-[var(--expense-soft)] text-[var(--expense)]"
+                            : "bg-[var(--surface-subtle)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      Continuity: {(parsed as any).continuity.status.toUpperCase()}
+                    </span>
+                  )}
+                </div>
               </div>
+
+              {(parsed as any).continuity?.message && (
+                <div className="p-2.5 rounded-lg bg-[var(--surface-subtle)] text-[11px] text-[var(--text-secondary)]">
+                  {(parsed as any).continuity.message}
+                </div>
+              )}
 
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2 border-t border-[var(--border)] text-xs">
                 <div>
-                  <span className="text-[var(--text-secondary)] block">In Statement</span>
+                  <span className="text-[var(--text-secondary)] block">Opening Balance</span>
                   <span className="font-medium tabular-nums">
-                    {parsed.reconciliation.totalInStatement}
+                    {parsed.metadata.openingBalance !== null ? formatINR(parsed.metadata.openingBalance) : "—"}
                   </span>
                 </div>
                 <div>
-                  <span className="text-[var(--text-secondary)] block">Matched / Dup</span>
+                  <span className="text-[var(--text-secondary)] block">Closing Balance</span>
                   <span className="font-medium tabular-nums">
-                    {parsed.reconciliation.matchedExisting}
+                    {parsed.metadata.closingBalance !== null ? formatINR(parsed.metadata.closingBalance) : "—"}
                   </span>
                 </div>
                 <div>
-                  <span className="text-[var(--text-secondary)] block">New / Missing</span>
+                  <span className="text-[var(--text-secondary)] block">Credits / Debits</span>
+                  <span className="font-medium tabular-nums">
+                    +{formatINR(parsed.metadata.totalCredits || 0)} / -{formatINR(parsed.metadata.totalDebits || 0)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[var(--text-secondary)] block">New / Duplicates</span>
                   <span className="font-medium tabular-nums text-[var(--accent)]">
-                    {parsed.reconciliation.missingRecords}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[var(--text-secondary)] block">Needs Review</span>
-                  <span className="font-medium tabular-nums text-[var(--warning)]">
-                    {parsed.reconciliation.uncertainCategories}
+                    {parsed.reconciliation.missingRecords} new · {parsed.reconciliation.matchedExisting} dup
                   </span>
                 </div>
               </div>

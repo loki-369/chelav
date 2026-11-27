@@ -22,11 +22,14 @@ interface AnalyticsSummary {
   netCashFlow: number;
   categoryBreakdown: { name: string; total: number }[];
   dailySpending: { date: string; total: number }[];
-  accounts: { id: string; name: string; current_balance: number; is_included_in_total: boolean }[];
+  accounts: { id: string; name: string; bank_name?: string | null; current_balance: number; is_included_in_total: boolean }[];
+  banks?: { id: string; name: string; code?: string | null }[];
 }
 
 export default function HomePage() {
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [selectedBankId, setSelectedBankId] = useState("");
+  const [selectedAccountId, setSelectedAccountId] = useState("");
   const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
   const [recentTx, setRecentTx] = useState<Transaction[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -38,9 +41,19 @@ export default function HomePage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
+      const anaParams = new URLSearchParams({ month, period: "month" });
+      const txParams = new URLSearchParams({ month, pageSize: "6" });
+
+      if (selectedAccountId) {
+        anaParams.set("accountId", selectedAccountId);
+        txParams.set("accountId", selectedAccountId);
+      } else if (selectedBankId) {
+        anaParams.set("bankId", selectedBankId);
+      }
+
       const [anaRes, txRes, accRes, catRes] = await Promise.all([
-        fetch(`/api/analytics?month=${month}&period=month`),
-        fetch(`/api/transactions?month=${month}&pageSize=6`),
+        fetch(`/api/analytics?${anaParams.toString()}`),
+        fetch(`/api/transactions?${txParams.toString()}`),
         fetch("/api/accounts"),
         fetch("/api/categories"),
       ]);
@@ -61,7 +74,7 @@ export default function HomePage() {
     } finally {
       setLoading(false);
     }
-  }, [month]);
+  }, [month, selectedBankId, selectedAccountId]);
 
   useEffect(() => {
     loadData();
@@ -76,13 +89,53 @@ export default function HomePage() {
       title="CHELAV"
       onQuickAdd={() => setQuickAddOpen(true)}
       rightSlot={
-        <input
-          type="month"
-          value={month}
-          onChange={(e) => setMonth(e.target.value)}
-          aria-label="Select month"
-          className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)]"
-        />
+        <div className="flex items-center gap-1.5">
+          <select
+            value={selectedAccountId ? `acc:${selectedAccountId}` : selectedBankId ? `bank:${selectedBankId}` : "all"}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === "all") {
+                setSelectedBankId("");
+                setSelectedAccountId("");
+              } else if (val.startsWith("bank:")) {
+                setSelectedBankId(val.replace("bank:", ""));
+                setSelectedAccountId("");
+              } else if (val.startsWith("acc:")) {
+                setSelectedAccountId(val.replace("acc:", ""));
+                setSelectedBankId("");
+              }
+            }}
+            aria-label="Filter scope"
+            className="text-xs px-2 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)] max-w-[130px] md:max-w-[180px] truncate"
+          >
+            <option value="all">All Accounts</option>
+            {summary?.banks && summary.banks.length > 0 && (
+              <optgroup label="By Bank">
+                {summary.banks.map((b) => (
+                  <option key={b.id} value={`bank:${b.id}`}>
+                    {b.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {accounts.length > 0 && (
+              <optgroup label="Account">
+                {accounts.map((a) => (
+                  <option key={a.id} value={`acc:${a.id}`}>
+                    {a.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+          <input
+            type="month"
+            value={month}
+            onChange={(e) => setMonth(e.target.value)}
+            aria-label="Select month"
+            className="text-xs px-2 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)]"
+          />
+        </div>
       }
     >
       {loading && !summary ? (

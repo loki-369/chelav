@@ -19,20 +19,22 @@ export async function POST(request: Request) {
   }
 
   const file = formData.get("file");
-  const accountId = String(formData.get("accountId") || "").trim();
+  let accountId = String(formData.get("accountId") || "").trim();
 
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "No statement file provided" }, { status: 400 });
-  }
-  if (!accountId) {
-    return NextResponse.json({ error: "Target accountId is required" }, { status: 400 });
   }
 
   const arrayBuffer = await file.arrayBuffer();
   const buffer = Buffer.from(arrayBuffer);
 
-  // Load user's categories, rules, and existing transactions for duplicate detection & reconciliation
-  const [catsRes, rulesRes, existingRes] = await Promise.all([
+  // Fetch candidate accounts, user categories, and rules
+  const [accountsRes, catsRes, rulesRes] = await Promise.all([
+    supabase
+      .from("accounts")
+      .select("id, name, bank_name, bank_id, account_number_masked, opening_balance, current_balance, is_archived")
+      .eq("user_id", user.id)
+      .eq("is_archived", false),
     supabase
       .from("categories")
       .select("id, name")
@@ -42,12 +44,15 @@ export async function POST(request: Request) {
       .select("*, categories(name)")
       .eq("user_id", user.id)
       .eq("is_active", true),
-    supabase
-      .from("transactions")
-      .select("id, tx_date, amount, direction, reference_number, dedup_hash")
-      .eq("user_id", user.id)
-      .eq("account_id", accountId),
   ]);
+
+  const candidateAccounts = (accountsRes.data ?? []).map((a) => ({
+    id: a.id,
+    name: a.name,
+    bank_name: a.bank_name,
+    bank_id: a.bank_id,
+    account_number_masked: a.account_number_masked,
+  }));
 
   const categoryMap = new Map<string, string>();
   for (const c of catsRes.data ?? []) {
@@ -60,16 +65,65 @@ export async function POST(request: Request) {
   }));
 
   try {
+    // Preliminary parse to extract metadata and detect account if not provided
+    const parsedInitial = await parseStatementFile({
+      buffer,
+      fileName: file.name,
+      userRules,
+      categoryMap,
+      candidateAccounts,
+    });
+
+    if (!accountId && parsedInitial.detectedAccountMatch?.matchedAccountId) {
+      accountId = parsedInitial.detectedAccountMatch.matchedAccountId;
+    }
+
+    // If an account is resolved, fetch its existing transactions and snapshots for continuity
+    let existingTransactions: { id: string; tx_date: string; amount: number; direction: "debit" | "credit"; reference_number: string | null; dedup_hash: string | null }[] = [];
+    let existingSnapshots: any[] = [];
+
+    if (accountId) {
+      const [txRes, snapRes] = await Promise.all([
+        supabase
+          .from("transactions")
+          .select("id, tx_date, amount, direction, reference_number, dedup_hash")
+          .eq("user_id", user.id)
+          .eq("account_id", accountId),
+        supabase
+          .from("statement_snapshots")
+          .select("*")
+          .eq("user_id", user.id)
+          .eq("account_id", accountId)
+          .order("statement_period_end", { ascending: true }),
+      ]);
+      existingTransactions = (txRes.data ?? []).map((t) => ({ ...t, amount: Number(t.amount) }));
+      existingSnapshots = snapRes.data ?? [];
+    }
+
+    // Re-parse with existing transactions for precise duplicate detection
     const parsed = await parseStatementFile({
       buffer,
       fileName: file.name,
       userRules,
       categoryMap,
-      existingTransactions: (existingRes.data ?? []).map((t) => ({
-        ...t,
-        amount: Number(t.amount),
-      })),
+      existingTransactions,
+      candidateAccounts,
     });
+
+    // Evaluate continuity
+    let continuity = null;
+    if (parsed.metadata.periodStart && parsed.metadata.periodEnd && parsed.metadata.openingBalance !== null && parsed.metadata.closingBalance !== null) {
+      const selectedAccount = (accountsRes.data ?? []).find((a) => a.id === accountId);
+      const { evaluateStatementContinuity } = await import("@/lib/reconciliation/continuity");
+      continuity = evaluateStatementContinuity({
+        accountOpeningBalance: selectedAccount ? Number(selectedAccount.opening_balance) : undefined,
+        newStart: parsed.metadata.periodStart,
+        newEnd: parsed.metadata.periodEnd,
+        newOpeningBalance: parsed.metadata.openingBalance,
+        newClosingBalance: parsed.metadata.closingBalance,
+        existingSnapshots,
+      });
+    }
 
     const duplicateCount = parsed.transactions.filter((t) => t.isDuplicate).length;
     const uncertainCount = parsed.transactions.filter(
@@ -79,6 +133,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       ...parsed,
+      resolvedAccountId: accountId || null,
+      continuity,
       reconciliation: {
         totalInStatement: parsed.transactions.length,
         matchedExisting: duplicateCount,

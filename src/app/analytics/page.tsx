@@ -15,32 +15,66 @@ interface AnalyticsData {
   period: string;
   startDate: string;
   endDate: string;
+  selectedFilter: {
+    type: "all" | "bank" | "account";
+    id: string | null;
+  };
   totalIncome: number;
   totalExpenses: number;
+  totalDebits?: number;
+  totalCredits?: number;
   netCashFlow: number;
   avgDailySpending: number;
   categoryBreakdown: { name: string; total: number }[];
   dailySpending: { date: string; total: number }[];
   topMerchants: { name: string; total: number; count: number }[];
-  accounts: { id: string; name: string; current_balance: number }[];
+  accounts: {
+    id: string;
+    name: string;
+    bank_name?: string | null;
+    current_balance: number;
+    periodIncome?: number;
+    periodExpenses?: number;
+    periodNetFlow?: number;
+    txCount?: number;
+  }[];
+  banks?: { id: string; name: string; code?: string | null }[];
+  bankComparison?: {
+    bankId: string;
+    bankName: string;
+    accountCount: number;
+    balance: number;
+    income: number;
+    expenses: number;
+    netCashFlow: number;
+  }[];
   observations: string[];
 }
 
 export default function AnalyticsPage() {
   const [period, setPeriod] = useState<"week" | "month" | "year">("month");
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [selectedBankId, setSelectedBankId] = useState("");
+  const [selectedAccountId, setSelectedAccountId] = useState("");
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
 
   const loadAnalytics = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/analytics?month=${month}&period=${period}`);
+      const params = new URLSearchParams({
+        month,
+        period,
+      });
+      if (selectedAccountId) params.set("accountId", selectedAccountId);
+      else if (selectedBankId) params.set("bankId", selectedBankId);
+
+      const res = await fetch(`/api/analytics?${params.toString()}`);
       if (res.ok) setData(await res.json());
     } finally {
       setLoading(false);
     }
-  }, [month, period]);
+  }, [month, period, selectedBankId, selectedAccountId]);
 
   useEffect(() => {
     loadAnalytics();
@@ -64,22 +98,66 @@ export default function AnalyticsPage() {
       }
     >
       <div className="space-y-6">
-        {/* Period Switcher */}
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[var(--surface-subtle)] max-w-xs">
-          {(["week", "month", "year"] as const).map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => setPeriod(p)}
-              className={`py-1.5 text-xs font-medium rounded-md capitalize ${
-                period === p
-                  ? "bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border)]"
-                  : "text-[var(--text-secondary)]"
-              }`}
+        {/* Scope Selector: All Accounts, Bank, or Account */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-[var(--text-secondary)] font-medium">Scope:</span>
+            <select
+              value={selectedAccountId ? `acc:${selectedAccountId}` : selectedBankId ? `bank:${selectedBankId}` : "all"}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === "all") {
+                  setSelectedBankId("");
+                  setSelectedAccountId("");
+                } else if (val.startsWith("bank:")) {
+                  setSelectedBankId(val.replace("bank:", ""));
+                  setSelectedAccountId("");
+                } else if (val.startsWith("acc:")) {
+                  setSelectedAccountId(val.replace("acc:", ""));
+                  setSelectedBankId("");
+                }
+              }}
+              className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)] font-medium"
             >
-              {p}
-            </button>
-          ))}
+              <option value="all">All Accounts (Consolidated)</option>
+              {data?.banks && data.banks.length > 0 && (
+                <optgroup label="By Bank">
+                  {data.banks.map((b) => (
+                    <option key={b.id} value={`bank:${b.id}`}>
+                      {b.name} (All accounts)
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {data?.accounts && data.accounts.length > 0 && (
+                <optgroup label="Individual Account">
+                  {data.accounts.map((a) => (
+                    <option key={a.id} value={`acc:${a.id}`}>
+                      {a.name} ({a.bank_name || "Account"})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </div>
+
+          {/* Period Switcher */}
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[var(--surface-subtle)] max-w-xs">
+            {(["week", "month", "year"] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setPeriod(p)}
+                className={`py-1 px-3 text-xs font-medium rounded-md capitalize ${
+                  period === p
+                    ? "bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border)]"
+                    : "text-[var(--text-secondary)]"
+                }`}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
         </div>
 
         {loading && !data ? (
@@ -227,6 +305,41 @@ export default function AnalyticsPage() {
                       </span>
                     </div>
                   ))}
+                </div>
+              </section>
+            )}
+
+            {/* Bank Comparison Matrix */}
+            {data.bankComparison && data.bankComparison.length > 1 && !selectedAccountId && !selectedBankId && (
+              <section className="pb-6 border-b border-[var(--border)]">
+                <h2 className="text-xs uppercase tracking-wider text-[var(--text-secondary)] mb-3">
+                  Bank comparison ({data.period})
+                </h2>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead>
+                      <tr className="border-b border-[var(--border)] text-[var(--text-secondary)]">
+                        <th className="pb-2 font-medium">Bank</th>
+                        <th className="pb-2 text-right font-medium">Balance</th>
+                        <th className="pb-2 text-right font-medium">Income</th>
+                        <th className="pb-2 text-right font-medium">Expenses</th>
+                        <th className="pb-2 text-right font-medium">Net Flow</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border)]">
+                      {data.bankComparison.map((b) => (
+                        <tr key={b.bankId} className="py-2">
+                          <td className="py-2.5 font-medium">{b.bankName}</td>
+                          <td className="py-2.5 text-right tabular-nums">{formatINR(b.balance)}</td>
+                          <td className="py-2.5 text-right tabular-nums text-[var(--income)]">+{formatINR(b.income)}</td>
+                          <td className="py-2.5 text-right tabular-nums">-{formatINR(b.expenses)}</td>
+                          <td className={`py-2.5 text-right tabular-nums font-medium ${b.netCashFlow >= 0 ? "text-[var(--income)]" : "text-[var(--expense)]"}`}>
+                            {formatINR(b.netCashFlow, { showSign: true })}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </section>
             )}

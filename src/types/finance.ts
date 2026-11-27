@@ -20,25 +20,82 @@ export type TransactionType =
 export type ConfidenceLevel = "high" | "moderate" | "low";
 
 export type AccountType =
+  | "savings"
+  | "current"
+  | "salary"
+  | "cash"
+  | "credit_card"
+  | "other"
   | "bank_savings"
   | "bank_current"
-  | "cash_wallet"
-  | "credit_card"
-  | "other";
+  | "cash_wallet";
+
+export interface Bank {
+  id: string;
+  user_id: string;
+  name: string;
+  code: string | null;
+  icon: string | null;
+  country: string;
+  currency: CurrencyCode;
+  created_at: string;
+  updated_at: string;
+  accounts_count?: number;
+}
 
 export interface Account {
   id: string;
   user_id: string;
+  bank_id: string | null;
+  bank_name?: string | null;
+  bank?: Bank | null;
   name: string;
-  bank_name: string | null;
   account_number_masked: string | null;
   account_type: AccountType;
   opening_balance: number;
+  opening_balance_date: string | null;
   current_balance: number;
+  latest_statement_closing_balance: number | null;
   currency: CurrencyCode;
   is_included_in_total: boolean;
+  is_archived: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export type BalanceSource =
+  | "explicit_statement"
+  | "derived_arithmetic"
+  | "derived_running_balance"
+  | "manual_verified";
+
+export type ContinuityStatus =
+  | "matched"
+  | "mismatch"
+  | "gap"
+  | "overlapping"
+  | "unverified";
+
+export interface StatementSnapshot {
+  id: string;
+  user_id: string;
+  account_id: string;
+  import_batch_id: string | null;
+  source_filename: string;
+  statement_period_start: string;
+  statement_period_end: string;
+  opening_balance: number;
+  closing_balance: number;
+  total_debits: number;
+  total_credits: number;
+  transaction_count: number;
+  currency: CurrencyCode;
+  balance_source: BalanceSource;
+  confidence_score: number;
+  reconciliation_status: "matched" | "discrepancy" | "needs_review";
+  discrepancy_amount: number;
+  continuity_status: ContinuityStatus;
+  created_at: string;
 }
 
 export interface Category {
@@ -105,6 +162,7 @@ export interface ParsedTransaction {
 
 export interface StatementMetadata {
   bankName: string;
+  bankCode?: string | null;
   fileType: "pdf" | "xlsx" | "csv";
   accountNumberMasked: string | null;
   accountHolder: string | null;
@@ -115,6 +173,8 @@ export interface StatementMetadata {
   closingBalance: number | null;
   totalDebits: number | null;
   totalCredits: number | null;
+  balanceSource?: BalanceSource;
+  confidenceScore?: number;
   pageCount?: number;
 }
 
@@ -127,6 +187,13 @@ export interface ParsedStatementResult {
     expectedEndingBalance: number | null;
     actualEndingBalance: number | null;
     discrepanciesCount: number;
+    differenceAmount: number;
+    source: BalanceSource;
+  };
+  detectedAccountMatch?: {
+    matchedAccountId: string | null;
+    matchedBankId: string | null;
+    confidence: "exact_account_number" | "bank_name_only" | "none";
   };
 }
 

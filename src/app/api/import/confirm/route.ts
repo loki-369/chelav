@@ -217,22 +217,77 @@ export async function POST(request: Request) {
     })
     .eq("id", batch.id);
 
-  // Fetch updated account balance & record reconciliation
+  // Update account balance & save snapshot
   const { data: updatedAccount } = await supabase
     .from("accounts")
-    .select("current_balance")
+    .select("current_balance, opening_balance")
     .eq("id", accountId)
     .single();
 
   const calcBal = Number(updatedAccount?.current_balance ?? account.current_balance);
   const stmtClose = metadata.closingBalance ?? null;
+  const stmtOpen = metadata.openingBalance ?? null;
   const discrepancy = stmtClose !== null ? roundMoney(calcBal - stmtClose) : 0;
+
+  // 1. Update account's latest confirmed statement closing balance
+  if (stmtClose !== null) {
+    await supabase
+      .from("accounts")
+      .update({
+        latest_statement_closing_balance: stmtClose,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", accountId);
+  }
+
+  // 2. Fetch existing snapshots to evaluate continuity status
+  const { data: priorSnapshots } = await supabase
+    .from("statement_snapshots")
+    .select("*")
+    .eq("user_id", user.id)
+    .eq("account_id", accountId);
+
+  let continuityStatus: "matched" | "mismatch" | "gap" | "overlapping" | "unverified" = "unverified";
+  if (metadata.periodStart && metadata.periodEnd && stmtOpen !== null && stmtClose !== null) {
+    const { evaluateStatementContinuity } = await import("@/lib/reconciliation/continuity");
+    const evalResult = evaluateStatementContinuity({
+      accountOpeningBalance: Number(updatedAccount?.opening_balance ?? 0),
+      newStart: metadata.periodStart,
+      newEnd: metadata.periodEnd,
+      newOpeningBalance: stmtOpen,
+      newClosingBalance: stmtClose,
+      existingSnapshots: (priorSnapshots ?? []) as any[],
+    });
+    continuityStatus = evalResult.status;
+  }
+
+  // 3. Insert immutable statement_snapshots row
+  if (metadata.periodStart && metadata.periodEnd && stmtOpen !== null && stmtClose !== null) {
+    await supabase.from("statement_snapshots").insert({
+      user_id: user.id,
+      account_id: accountId,
+      import_batch_id: batch.id,
+      source_filename: fileName,
+      statement_period_start: metadata.periodStart,
+      statement_period_end: metadata.periodEnd,
+      opening_balance: stmtOpen,
+      closing_balance: stmtClose,
+      total_debits: roundMoney(selectedTxs.filter((t) => t.direction === "debit").reduce((s, t) => s + t.amount, 0)),
+      total_credits: roundMoney(selectedTxs.filter((t) => t.direction === "credit").reduce((s, t) => s + t.amount, 0)),
+      transaction_count: selectedTxs.length,
+      currency: "INR",
+      balance_source: "explicit_statement",
+      reconciliation_status: stmtClose === null ? "needs_review" : Math.abs(discrepancy) <= 0.01 ? "matched" : "discrepancy",
+      discrepancy_amount: discrepancy,
+      continuity_status: continuityStatus,
+    });
+  }
 
   await supabase.from("reconciliation_records").insert({
     user_id: user.id,
     account_id: accountId,
     batch_id: batch.id,
-    statement_opening_balance: metadata.openingBalance ?? null,
+    statement_opening_balance: stmtOpen,
     statement_closing_balance: stmtClose,
     calculated_closing_balance: calcBal,
     discrepancy_amount: discrepancy,

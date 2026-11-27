@@ -20,6 +20,14 @@ export interface ExistingTransactionRef {
   dedup_hash: string | null;
 }
 
+export interface CandidateAccount {
+  id: string;
+  name: string;
+  bank_name?: string | null;
+  bank_id?: string | null;
+  account_number_masked?: string | null;
+}
+
 const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15MB
 
 export async function parseStatementFile(params: {
@@ -28,6 +36,7 @@ export async function parseStatementFile(params: {
   userRules?: TransactionRule[];
   categoryMap?: Map<string, string>;
   existingTransactions?: ExistingTransactionRef[];
+  candidateAccounts?: CandidateAccount[];
 }): Promise<ParsedStatementResult> {
   const {
     buffer,
@@ -35,6 +44,7 @@ export async function parseStatementFile(params: {
     userRules = [],
     categoryMap,
     existingTransactions = [],
+    candidateAccounts = [],
   } = params;
 
   if (buffer.byteLength === 0) {
@@ -211,10 +221,45 @@ export async function parseStatementFile(params: {
       : null;
 
   const actualEndingBalance = raw.metadata.closingBalance;
+  const differenceAmount =
+    expectedEndingBalance !== null && actualEndingBalance !== null
+      ? roundMoney(actualEndingBalance - expectedEndingBalance)
+      : 0;
+
   const balanceMatched =
     expectedEndingBalance === null ||
     actualEndingBalance === null ||
-    Math.abs(expectedEndingBalance - actualEndingBalance) <= 0.01;
+    Math.abs(differenceAmount) <= 0.01;
+
+  // Intelligent Account Matching
+  let matchedAccountId: string | null = null;
+  let matchedBankId: string | null = null;
+  let confidence: "exact_account_number" | "bank_name_only" | "none" = "none";
+
+  if (candidateAccounts.length > 0) {
+    if (raw.metadata.accountNumberMasked) {
+      const match = candidateAccounts.find(
+        (a) => a.account_number_masked && a.account_number_masked.endsWith(raw.metadata.accountNumberMasked!.slice(-4))
+      );
+      if (match) {
+        matchedAccountId = match.id;
+        matchedBankId = match.bank_id || null;
+        confidence = "exact_account_number";
+      }
+    }
+
+    if (!matchedAccountId && raw.metadata.bankName) {
+      const bname = raw.metadata.bankName.toLowerCase();
+      const match = candidateAccounts.find(
+        (a) => (a.bank_name && bname.includes(a.bank_name.toLowerCase())) || (a.name && bname.includes(a.name.toLowerCase()))
+      );
+      if (match) {
+        matchedAccountId = match.id;
+        matchedBankId = match.bank_id || null;
+        confidence = "bank_name_only";
+      }
+    }
+  }
 
   return {
     metadata: {
@@ -229,6 +274,13 @@ export async function parseStatementFile(params: {
       expectedEndingBalance,
       actualEndingBalance,
       discrepanciesCount,
+      differenceAmount,
+      source: raw.metadata.balanceSource || (raw.metadata.openingBalance !== null ? "explicit_statement" : "derived_arithmetic"),
+    },
+    detectedAccountMatch: {
+      matchedAccountId,
+      matchedBankId,
+      confidence,
     },
   };
 }
