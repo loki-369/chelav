@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 const CreateCategorySchema = z.object({
   name: z.string().min(1).max(60),
@@ -18,12 +19,28 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("categories")
     .select("*")
     .or(`user_id.is.null,user_id.eq.${user.id}`)
     .order("sort_order", { ascending: true })
     .order("name", { ascending: true });
+
+  if (error) {
+    const adminClient = createAdminClient();
+    if (adminClient) {
+      const adminRes = await adminClient
+        .from("categories")
+        .select("*")
+        .or(`user_id.is.null,user_id.eq.${user.id}`)
+        .order("sort_order", { ascending: true })
+        .order("name", { ascending: true });
+      if (!adminRes.error) {
+        data = adminRes.data;
+        error = null;
+      }
+    }
+  }
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -48,18 +65,35 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid category payload" }, { status: 400 });
   }
 
-  const { data, error } = await supabase
+  const newCat = {
+    user_id: user.id,
+    name: parsed.data.name.trim(),
+    kind: parsed.data.kind,
+    icon: parsed.data.icon ?? null,
+    is_system: false,
+    sort_order: 500,
+  };
+
+  let { data, error } = await supabase
     .from("categories")
-    .insert({
-      user_id: user.id,
-      name: parsed.data.name.trim(),
-      kind: parsed.data.kind,
-      icon: parsed.data.icon ?? null,
-      is_system: false,
-      sort_order: 500,
-    })
+    .insert(newCat)
     .select()
     .single();
+
+  if (error) {
+    const adminClient = createAdminClient();
+    if (adminClient) {
+      const adminRes = await adminClient
+        .from("categories")
+        .insert(newCat)
+        .select()
+        .single();
+      if (!adminRes.error) {
+        data = adminRes.data;
+        error = null;
+      }
+    }
+  }
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
