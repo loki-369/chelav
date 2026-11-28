@@ -110,6 +110,37 @@ describe("Real Bank Statement Parsing", () => {
     expect(nov18Rahil.every((t) => !t.isDuplicate)).toBe(true);
   });
 
+  it("extracts Indian Bank 51-page PDF (01 Oct - 28 Nov 2026) with Ending Balance ₹400.05", async () => {
+    const pdf2Path = path.join(WORKSPACE_ROOT, "AccountStatement_28-11-2026 05_18_21.pdf");
+    if (!fs.existsSync(pdf2Path)) return;
+    const buffer = fs.readFileSync(pdf2Path);
+    const result = await parseStatementFile({
+      buffer,
+      fileName: "AccountStatement_28-11-2026 05_18_21.pdf",
+    });
+
+    console.log("PDF 2 Result:", {
+      bankName: result.metadata.bankName,
+      accountNo: result.metadata.accountNumberMasked,
+      periodStart: result.metadata.periodStart,
+      periodEnd: result.metadata.periodEnd,
+      opening: result.metadata.openingBalance,
+      closing: result.metadata.closingBalance,
+      debits: result.metadata.totalDebits,
+      credits: result.metadata.totalCredits,
+      txCount: result.transactions.length,
+      passed: result.balanceCheck.passed,
+    });
+
+    expect(result.metadata.bankName).toBe("Indian Bank");
+    expect(result.metadata.accountNumberMasked).toBe("••••0318");
+    expect(result.metadata.openingBalance).toBe(4345.78);
+    expect(result.metadata.closingBalance).toBe(400.05);
+    expect(result.metadata.totalCredits).toBe(174950.0);
+    expect(result.metadata.totalDebits).toBe(178895.73);
+    expect(result.balanceCheck.passed).toBe(true);
+  });
+
   it("extracts money_manager_reconciliation.xlsx across both sheets", async () => {
     if (!fs.existsSync(XLSX_PATH)) return;
     const buffer = fs.readFileSync(XLSX_PATH);

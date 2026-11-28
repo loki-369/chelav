@@ -36,6 +36,8 @@ const ConfirmTransactionSchema = z.object({
   createRule: z.boolean().optional(),
   selected: z.boolean(),
   isDuplicate: z.boolean(),
+  duplicateOfId: z.string().uuid().nullable().optional(),
+  duplicateReason: z.string().max(500).nullable().optional(),
 });
 
 const ConfirmImportSchema = z.object({
@@ -226,6 +228,66 @@ export async function POST(request: Request) {
       }
 
       insertedCount += inserted?.length ?? chunk.length;
+
+      // Record statement provenance for newly created transactions
+      if (inserted && inserted.length > 0) {
+        try {
+          const newSources = inserted.map((row, idx) => {
+            const orig = chunk[idx];
+            return {
+              user_id: user.id,
+              account_id: accountId,
+              transaction_id: row.id,
+              import_batch_id: batch.id,
+              source_filename: fileName,
+              statement_period_start: metadata.periodStart ?? null,
+              statement_period_end: metadata.periodEnd ?? null,
+              raw_narration: orig.original_narration,
+              extracted_amount: orig.amount,
+              extracted_date: orig.tx_date,
+              extracted_direction: orig.direction,
+              extracted_reference: orig.reference_number,
+              extracted_running_balance: orig.running_balance,
+              match_decision: "created",
+              match_confidence: 100,
+              match_reason: "Newly inserted ledger transaction",
+            };
+          });
+          await supabase.from("transaction_statement_sources").insert(newSources);
+        } catch {
+          // Graceful fallback if table is not yet created in Supabase
+        }
+      }
+    }
+  }
+
+  // Record statement provenance for existing matched transactions (overlapping statement evidence)
+  const duplicateSources = transactions
+    .filter((t) => t.isDuplicate && t.duplicateOfId)
+    .map((t) => ({
+      user_id: user.id,
+      account_id: accountId,
+      transaction_id: t.duplicateOfId!,
+      import_batch_id: batch.id,
+      source_filename: fileName,
+      statement_period_start: metadata.periodStart ?? null,
+      statement_period_end: metadata.periodEnd ?? null,
+      raw_narration: t.originalNarration ?? null,
+      extracted_amount: roundMoney(t.amount),
+      extracted_date: t.txDate,
+      extracted_direction: t.direction,
+      extracted_reference: t.referenceNumber ?? null,
+      extracted_running_balance: t.runningBalance ?? null,
+      match_decision: "matched_existing",
+      match_confidence: t.confidenceScore ?? 100,
+      match_reason: t.duplicateReason ?? "Matched existing transaction in overlapping statement",
+    }));
+
+  if (duplicateSources.length > 0) {
+    try {
+      await supabase.from("transaction_statement_sources").insert(duplicateSources);
+    } catch {
+      // Graceful fallback if table is not yet created in Supabase
     }
   }
 

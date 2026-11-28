@@ -33,7 +33,7 @@ export default function ImportPage() {
   const [parsed, setParsed] = useState<ParseResponse | null>(null);
   const [fileName, setFileName] = useState("");
   const [rows, setRows] = useState<ParsedTransaction[]>([]);
-  const [filterMode, setFilterMode] = useState<"all" | "attention">("all");
+  const [filterMode, setFilterMode] = useState<"all" | "new" | "duplicates" | "attention">("all");
   const [importing, setImporting] = useState(false);
   const [newAccountName, setNewAccountName] = useState("");
   const [creatingInlineAccount, setCreatingInlineAccount] = useState(false);
@@ -193,6 +193,8 @@ export default function ImportPage() {
             confidenceLevel: r.confidenceLevel,
             selected: r.selected,
             isDuplicate: r.isDuplicate,
+            duplicateOfId: r.duplicateOfId || null,
+            duplicateReason: r.duplicateReason || null,
           })),
         }),
       });
@@ -214,10 +216,20 @@ export default function ImportPage() {
     }
   }
 
+  const newRows = rows.filter((r) => !r.isDuplicate);
+  const duplicateRows = rows.filter((r) => r.isDuplicate);
+  const attentionRows = rows.filter((r) => r.needsReview);
+
   const visibleRows =
-    filterMode === "attention" ? rows.filter((r) => r.needsReview) : rows;
+    filterMode === "attention"
+      ? attentionRows
+      : filterMode === "new"
+      ? newRows
+      : filterMode === "duplicates"
+      ? duplicateRows
+      : rows;
+
   const selectedCount = rows.filter((r) => r.selected).length;
-  const attentionCount = rows.filter((r) => r.needsReview).length;
 
   return (
     <AppShell title="Import">
@@ -428,7 +440,7 @@ export default function ImportPage() {
 
             {/* Review Controls */}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
                   onClick={() => setFilterMode("all")}
@@ -442,6 +454,28 @@ export default function ImportPage() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setFilterMode("new")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                    filterMode === "new"
+                      ? "border-[var(--income)] bg-[var(--income-soft)] text-[var(--income)]"
+                      : "border-[var(--border)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  New ({newRows.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterMode("duplicates")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                    filterMode === "duplicates"
+                      ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                      : "border-[var(--border)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  Already in ledger ({duplicateRows.length})
+                </button>
+                <button
+                  type="button"
                   onClick={() => setFilterMode("attention")}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
                     filterMode === "attention"
@@ -449,7 +483,7 @@ export default function ImportPage() {
                       : "border-[var(--border)] text-[var(--text-secondary)]"
                   }`}
                 >
-                  Needs attention ({attentionCount})
+                  Needs attention ({attentionRows.length})
                 </button>
               </div>
 

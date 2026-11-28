@@ -5,6 +5,12 @@ import { isCanaraBankStatement, parseCanaraBankText } from "@/lib/parsers/canara
 import { parseGenericBankPdfText } from "@/lib/parsers/generic-pdf";
 import { parseCsvBuffer, parseXlsxBuffer } from "@/lib/parsers/spreadsheet";
 import { computeDedupHash } from "@/lib/parsers/normalizer";
+import {
+  evaluateTransactionDuplicate,
+  normalizeBankReference,
+  normalizeCoreNarration,
+  type ExistingTransactionRecord,
+} from "@/lib/reconciliation/deduplication-engine";
 import { roundMoney } from "@/lib/format";
 import type {
   ParsedStatementResult,
@@ -14,11 +20,16 @@ import type {
 
 export interface ExistingTransactionRef {
   id: string;
+  account_id?: string;
   tx_date: string;
   amount: number;
   direction: "debit" | "credit";
+  merchant_name?: string | null;
+  description?: string | null;
+  original_narration?: string | null;
   reference_number: string | null;
-  dedup_hash: string | null;
+  running_balance?: number | null;
+  dedup_hash?: string | null;
 }
 
 export interface CandidateAccount {
@@ -85,25 +96,27 @@ export async function parseStatementFile(params: {
     throw new Error(`Unsupported file format ".${ext}". Supported formats: PDF, XLSX, CSV.`);
   }
 
-  // Build fast lookup sets for duplicate detection
-  const existingByRef = new Map<string, string>();
-  const existingByHash = new Map<string, string>();
-  const existingByComposite = new Map<string, string>();
+  // Build lookup structures for multi-signal duplicate detection
+  const ledgerByRef = new Map<string, ExistingTransactionRef>();
+  const ledgerByHash = new Map<string, ExistingTransactionRef>();
+  const ledgerByDateAmt = new Map<string, ExistingTransactionRef[]>();
 
   for (const ex of existingTransactions) {
-    if (ex.reference_number) {
-      existingByRef.set(ex.reference_number.trim(), ex.id);
+    const cleanRef = normalizeBankReference(ex.reference_number);
+    if (cleanRef) {
+      ledgerByRef.set(cleanRef, ex);
     }
     if (ex.dedup_hash) {
-      existingByHash.set(ex.dedup_hash, ex.id);
+      ledgerByHash.set(ex.dedup_hash, ex);
     }
     const comp = `${ex.tx_date}|${roundMoney(Number(ex.amount)).toFixed(2)}|${ex.direction}`;
-    if (!existingByComposite.has(comp)) {
-      existingByComposite.set(comp, ex.id);
-    }
+    const list = ledgerByDateAmt.get(comp) ?? [];
+    list.push(ex);
+    ledgerByDateAmt.set(comp, list);
   }
 
-  const seenHashesInBatch = new Set<string>();
+  const matchedExistingIds = new Set<string>();
+  const seenBatchKeys = new Set<string>();
   const transactions: ParsedTransaction[] = [];
 
   for (let i = 0; i < raw.transactions.length; i++) {
@@ -142,32 +155,89 @@ export async function parseStatementFile(params: {
     const confidenceLevel = toConfidenceLevel(confidenceScore);
     const reason = useHint && item.reasonHint ? item.reasonHint : classification.reason;
 
-    // Duplicate detection
+    // Multi-signal duplicate detection
     let isDuplicate = false;
     let duplicateOfId: string | null = null;
     let duplicateReason: string | null = null;
 
-    if (item.referenceNumber && existingByRef.has(item.referenceNumber)) {
-      isDuplicate = true;
-      duplicateOfId = existingByRef.get(item.referenceNumber)!;
-      duplicateReason = `Matching bank reference ${item.referenceNumber}`;
-    } else if (existingByHash.has(dedupHash)) {
-      isDuplicate = true;
-      duplicateOfId = existingByHash.get(dedupHash)!;
-      duplicateReason = "Identical date, amount, direction and narration";
-    } else if (seenHashesInBatch.has(dedupHash)) {
-      isDuplicate = true;
-      duplicateReason = "Duplicate entry within the same file";
-    } else if (!item.referenceNumber) {
-      const comp = `${item.txDate}|${roundMoney(item.amount).toFixed(2)}|${item.direction}`;
-      if (existingByComposite.has(comp)) {
+    const cleanRef = normalizeBankReference(item.referenceNumber);
+
+    // 1. Exact reference match in ledger
+    if (cleanRef && ledgerByRef.has(cleanRef)) {
+      const match = ledgerByRef.get(cleanRef)!;
+      if (match.direction === item.direction && Math.abs(match.amount - item.amount) < 0.005) {
         isDuplicate = true;
-        duplicateOfId = existingByComposite.get(comp)!;
-        duplicateReason = "Possible duplicate (same date, amount & direction; no ref no.)";
+        duplicateOfId = match.id;
+        duplicateReason = `Exact bank reference match (${cleanRef})`;
+        matchedExistingIds.add(match.id);
       }
     }
 
-    seenHashesInBatch.add(dedupHash);
+    // 2. Hash match
+    if (!isDuplicate && ledgerByHash.has(dedupHash)) {
+      const match = ledgerByHash.get(dedupHash)!;
+      if (!matchedExistingIds.has(match.id)) {
+        isDuplicate = true;
+        duplicateOfId = match.id;
+        duplicateReason = "Exact date, amount, direction and narration match";
+        matchedExistingIds.add(match.id);
+      }
+    }
+
+    // 3. Composite multi-signal match (same date + amount + direction)
+    if (!isDuplicate) {
+      const comp = `${item.txDate}|${roundMoney(item.amount).toFixed(2)}|${item.direction}`;
+      const candidates = ledgerByDateAmt.get(comp) ?? [];
+
+      for (const ex of candidates) {
+        if (matchedExistingIds.has(ex.id)) continue;
+        const evalRes = evaluateTransactionDuplicate(
+          {
+            txDate: item.txDate,
+            amount: item.amount,
+            direction: item.direction,
+            merchantName: item.merchantName,
+            description: item.merchantName,
+            originalNarration: item.originalNarration,
+            referenceNumber: item.referenceNumber,
+            runningBalance: item.runningBalance,
+            accountId: ex.account_id || "acc_same",
+          },
+          {
+            id: ex.id,
+            account_id: ex.account_id || "acc_same",
+            tx_date: ex.tx_date,
+            amount: Number(ex.amount),
+            direction: ex.direction,
+            merchant_name: ex.merchant_name,
+            description: ex.description,
+            original_narration: ex.original_narration,
+            reference_number: ex.reference_number,
+            running_balance: ex.running_balance,
+            dedup_hash: ex.dedup_hash,
+          }
+        );
+
+        if (evalRes.isDuplicate) {
+          isDuplicate = true;
+          duplicateOfId = ex.id;
+          duplicateReason = evalRes.reason;
+          matchedExistingIds.add(ex.id);
+          break;
+        }
+      }
+    }
+
+    // 4. Intra-batch duplicate check
+    const batchKey = cleanRef
+      ? `REF:${cleanRef}`
+      : `${item.txDate}|${roundMoney(item.amount).toFixed(2)}|${item.direction}|${item.runningBalance !== null && item.runningBalance !== undefined ? `BAL:${item.runningBalance}` : `NAR:${normalizeCoreNarration(item.originalNarration).slice(0, 40)}`}`;
+
+    if (!isDuplicate && seenBatchKeys.has(batchKey)) {
+      isDuplicate = true;
+      duplicateReason = "Duplicate entry within the same statement file";
+    }
+    seenBatchKeys.add(batchKey);
 
     const needsReview = isDuplicate || confidenceLevel === "low";
 

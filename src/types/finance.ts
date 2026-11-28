@@ -272,6 +272,57 @@ export interface InternalTransferCandidate {
   };
 }
 
+export type DuplicateMatchLevel = "exact" | "strong_probable" | "ambiguous" | "none";
+
+export interface DuplicateMatchResult {
+  isDuplicate: boolean;
+  matchLevel: DuplicateMatchLevel;
+  confidenceScore: number;
+  existingTransactionId: string | null;
+  reason: string;
+  matchedSignals: {
+    sameAccount: boolean;
+    sameDirection: boolean;
+    exactAmount: boolean;
+    exactReference: boolean;
+    sameDate: boolean;
+    normalizedNarrationMatch: boolean;
+    runningBalanceMatch: boolean;
+    contradictoryEvidence: boolean;
+  };
+}
+
+export interface TransactionStatementSource {
+  id: string;
+  user_id: string;
+  account_id: string;
+  transaction_id: string;
+  import_batch_id: string;
+  source_filename: string;
+  statement_period_start: string | null;
+  statement_period_end: string | null;
+  raw_narration: string | null;
+  extracted_amount: number;
+  extracted_date: string;
+  extracted_direction: TransactionDirection;
+  extracted_reference: string | null;
+  extracted_running_balance: number | null;
+  match_decision: "created" | "matched_existing" | "manual_confirmed";
+  match_confidence: number;
+  match_reason: string | null;
+  created_at: string;
+}
+
+export interface StatementOverlapSummary {
+  totalExtracted: number;
+  existingMatched: number;
+  newToInsert: number;
+  ambiguousCount: number;
+  exactOverlapRatio: number;
+  periodStart: string | null;
+  periodEnd: string | null;
+}
+
 export interface SavedFilter {
   id: string;
   user_id: string;

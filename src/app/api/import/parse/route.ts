@@ -79,14 +79,26 @@ export async function POST(request: Request) {
     }
 
     // If an account is resolved, fetch its existing transactions and snapshots for continuity
-    let existingTransactions: { id: string; tx_date: string; amount: number; direction: "debit" | "credit"; reference_number: string | null; dedup_hash: string | null }[] = [];
+    let existingTransactions: {
+      id: string;
+      account_id?: string;
+      tx_date: string;
+      amount: number;
+      direction: "debit" | "credit";
+      merchant_name?: string | null;
+      description?: string | null;
+      original_narration?: string | null;
+      reference_number: string | null;
+      running_balance?: number | null;
+      dedup_hash?: string | null;
+    }[] = [];
     let existingSnapshots: any[] = [];
 
     if (accountId) {
       const [txRes, snapRes] = await Promise.all([
         supabase
           .from("transactions")
-          .select("id, tx_date, amount, direction, reference_number, dedup_hash")
+          .select("id, account_id, tx_date, amount, direction, merchant_name, description, original_narration, reference_number, running_balance, dedup_hash")
           .eq("user_id", user.id)
           .eq("account_id", accountId),
         supabase
