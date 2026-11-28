@@ -128,9 +128,29 @@ export async function PATCH(
 
   if (parsed.data.opening_balance !== undefined) {
     try {
+      const { data: txs } = await supabase
+        .from("transactions")
+        .select("amount, direction")
+        .eq("account_id", id)
+        .eq("user_id", user.id);
+
+      const delta = (txs ?? []).reduce(
+        (sum, t) => sum + (t.direction === "credit" ? Number(t.amount) : -Number(t.amount)),
+        0
+      );
+      const newCurrent = Math.round((parsed.data.opening_balance + delta) * 100) / 100;
+      await supabase
+        .from("accounts")
+        .update({ current_balance: newCurrent, updated_at: new Date().toISOString() })
+        .eq("id", id);
+
+      if (updateResult.data) {
+        (updateResult.data as Record<string, unknown>).current_balance = newCurrent;
+      }
+
       await supabase.rpc("recalculate_account_balance", { p_account_id: id });
     } catch {
-      // safe fallback if RPC not installed
+      // safe fallback
     }
   }
 

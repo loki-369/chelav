@@ -330,18 +330,31 @@ export async function POST(request: Request) {
     .eq("id", accountId)
     .single();
 
-  const calcBal = Number(updatedAccount?.current_balance ?? account.current_balance);
+  let effectiveOpening = Number(updatedAccount?.opening_balance ?? 0);
   const stmtClose = metadata.closingBalance ?? null;
   const stmtOpen = metadata.openingBalance ?? null;
-  const discrepancy = stmtClose !== null ? roundMoney(calcBal - stmtClose) : 0;
 
-  // 1. Update account's latest confirmed statement closing balance
-  if (stmtClose !== null) {
+  // Calculate canonical ledger delta across all transactions for this account
+  const { data: allAccountTxs } = await supabase
+    .from("transactions")
+    .select("amount, direction")
+    .eq("account_id", accountId)
+    .eq("user_id", user.id);
+
+  const txDelta = (allAccountTxs ?? []).reduce(
+    (sum, t) => sum + (t.direction === "credit" ? Number(t.amount) : -Number(t.amount)),
+    0
+  );
+
+  // If opening_balance is 0 and statement provides opening balance, anchor it
+  if (effectiveOpening === 0 && stmtOpen !== null) {
+    effectiveOpening = stmtOpen;
     try {
       await supabase
         .from("accounts")
         .update({
-          latest_statement_closing_balance: stmtClose,
+          opening_balance: stmtOpen,
+          opening_balance_date: metadata.periodStart ?? null,
           updated_at: new Date().toISOString(),
         })
         .eq("id", accountId);
@@ -349,6 +362,44 @@ export async function POST(request: Request) {
       // safe fallback
     }
   }
+
+  // Determine accurate current_balance
+  let finalBalance = roundMoney(effectiveOpening + txDelta);
+  if (stmtClose !== null) {
+    finalBalance = stmtClose;
+    if (effectiveOpening === 0) {
+      const impliedOpening = roundMoney(stmtClose - txDelta);
+      try {
+        await supabase
+          .from("accounts")
+          .update({
+            opening_balance: impliedOpening,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", accountId);
+        effectiveOpening = impliedOpening;
+      } catch {
+        // safe fallback
+      }
+    }
+  }
+
+  // Persist current_balance to accounts
+  try {
+    await supabase
+      .from("accounts")
+      .update({
+        current_balance: finalBalance,
+        latest_statement_closing_balance: stmtClose ?? finalBalance,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", accountId);
+  } catch {
+    // safe fallback
+  }
+
+  const calcBal = finalBalance;
+  const discrepancy = stmtClose !== null ? roundMoney(calcBal - stmtClose) : 0;
 
   // 2. Fetch existing snapshots to evaluate continuity status
   let priorSnapshots: any[] = [];

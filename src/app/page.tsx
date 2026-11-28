@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeftRight, ArrowRight, Upload, ChevronDown, ChevronUp } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Upload, ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
 import {
   ResponsiveContainer,
   BarChart,
@@ -41,6 +41,8 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [showBalanceInfo, setShowBalanceInfo] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -87,6 +89,30 @@ export default function HomePage() {
   const maxCategoryTotal = summary?.categoryBreakdown[0]?.total || 1;
   const includedAccounts =
     summary?.accounts.filter((a) => a.is_included_in_total) ?? [];
+
+  async function handleSyncBalances() {
+    setIsSyncing(true);
+    setSyncMessage(null);
+    try {
+      const res = await fetch("/api/accounts/reconcile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok) {
+        const count = data?.reconciledCount ?? 1;
+        setSyncMessage(`Reconciled ${count} account${count > 1 ? "s" : ""}.`);
+        await loadData();
+      } else {
+        setSyncMessage(data?.error || "Failed to reconcile balances.");
+      }
+    } catch {
+      setSyncMessage("Network error during balance sync.");
+    } finally {
+      setIsSyncing(false);
+    }
+  }
 
   return (
     <AppShell
@@ -237,23 +263,51 @@ export default function HomePage() {
             </div>
 
             {showBalanceInfo && (
-              <div className="mt-3 pt-3 border-t border-[var(--border)] space-y-1.5">
+              <div className="mt-3 pt-3 border-t border-[var(--border)] space-y-2">
+                {syncMessage && (
+                  <div className="text-[11px] text-emerald-400 font-medium">
+                    {syncMessage}
+                  </div>
+                )}
                 {includedAccounts.length === 0 ? (
                   <p className="text-xs text-[var(--text-secondary)]">
                     No accounts added yet. Add an account in More → Accounts or import a statement.
                   </p>
                 ) : (
-                  includedAccounts.map((a) => (
-                    <div
-                      key={a.id}
-                      className="flex items-center justify-between text-xs"
-                    >
-                      <span className="text-[var(--text-secondary)]">{a.name}</span>
-                      <span className="tabular-nums font-medium">
-                        {formatINR(a.current_balance)}
+                  <>
+                    {includedAccounts.map((a) => (
+                      <div
+                        key={a.id}
+                        className="flex items-center justify-between text-xs"
+                      >
+                        <span className="text-[var(--text-secondary)]">
+                          {a.name}
+                          {a.bank_name ? ` (${a.bank_name})` : ""}
+                        </span>
+                        <span
+                          className={`tabular-nums font-medium ${
+                            a.current_balance < 0 ? "text-amber-400" : ""
+                          }`}
+                        >
+                          {formatINR(a.current_balance)}
+                        </span>
+                      </div>
+                    ))}
+                    <div className="pt-2 border-t border-[var(--border)] flex items-center justify-between">
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        Balances unanchored or out of sync?
                       </span>
+                      <button
+                        type="button"
+                        onClick={handleSyncBalances}
+                        disabled={isSyncing}
+                        className="inline-flex items-center gap-1 text-[11px] text-[var(--brand)] hover:underline font-medium disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isSyncing ? "animate-spin" : ""}`} />
+                        <span>{isSyncing ? "Syncing..." : "Reconcile Balances"}</span>
+                      </button>
                     </div>
-                  ))
+                  </>
                 )}
               </div>
             )}

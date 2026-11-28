@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Download, LogOut, Plus, Trash2 } from "lucide-react";
+import { Download, Edit2, LogOut, Plus, RefreshCw, Trash2, Check, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useTheme, type ThemeMode } from "@/components/ThemeProvider";
 import { createClient } from "@/lib/supabase/client";
@@ -24,6 +24,17 @@ export default function MorePage() {
   const [savingAcc, setSavingAcc] = useState(false);
   const [errorAcc, setErrorAcc] = useState<string | null>(null);
   const [successAcc, setSuccessAcc] = useState<string | null>(null);
+
+  // Edit Account state
+  const [editingAccId, setEditingAccId] = useState<string | null>(null);
+  const [editAccName, setEditAccName] = useState("");
+  const [editAccBank, setEditAccBank] = useState("");
+  const [editAccOpening, setEditAccOpening] = useState("0");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Reconcile state
+  const [reconcilingAccId, setReconcilingAccId] = useState<string | "all" | null>(null);
+  const [reconcileSuccess, setReconcileSuccess] = useState<string | null>(null);
 
   // New Category form
   const [catName, setCatName] = useState("");
@@ -107,6 +118,84 @@ export default function MorePage() {
     }
   }
 
+  async function handleReconcile(accountId?: string) {
+    setReconcilingAccId(accountId ?? "all");
+    setErrorAcc(null);
+    setReconcileSuccess(null);
+    try {
+      const res = await fetch("/api/accounts/reconcile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(accountId ? { accountId } : {}),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setErrorAcc(data?.error || "Failed to reconcile accounts.");
+        return;
+      }
+      const count = data.reconciledCount ?? 1;
+      const first = data.accounts?.[0];
+      if (first) {
+        setReconcileSuccess(
+          `Reconciled ${count} account${count > 1 ? "s" : ""}. ${first.accountName} balance updated to ${formatINR(first.reconciledBalance)}.`
+        );
+      } else {
+        setReconcileSuccess(`Reconciliation complete.`);
+      }
+      await loadAll();
+    } catch {
+      setErrorAcc("Network error occurred during reconciliation.");
+    } finally {
+      setReconcilingAccId(null);
+    }
+  }
+
+  function handleStartEdit(a: Account) {
+    setEditingAccId(a.id);
+    setEditAccName(a.name);
+    setEditAccBank(a.bank_name || "");
+    setEditAccOpening(String(a.opening_balance ?? 0));
+  }
+
+  function handleCancelEdit() {
+    setEditingAccId(null);
+    setEditAccName("");
+    setEditAccBank("");
+    setEditAccOpening("0");
+  }
+
+  async function handleSaveEdit(id: string) {
+    if (!editAccName.trim()) {
+      setErrorAcc("Account name cannot be empty.");
+      return;
+    }
+    setSavingEdit(true);
+    setErrorAcc(null);
+    try {
+      const res = await fetch(`/api/accounts/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editAccName.trim(),
+          bank_name: editAccBank.trim() || null,
+          opening_balance: Number(editAccOpening) || 0,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setErrorAcc(data?.error || "Failed to update account.");
+        return;
+      }
+      setSuccessAcc(`Account "${editAccName.trim()}" updated successfully.`);
+      setEditingAccId(null);
+      await loadAll();
+    } catch {
+      setErrorAcc("Network error updating account.");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
   async function handleCreateCategory(e: React.FormEvent) {
     e.preventDefault();
     setErrorCat(null);
@@ -157,39 +246,156 @@ export default function MorePage() {
       <div className="space-y-8">
         {/* Accounts */}
         <section className="space-y-3 pb-6 border-b border-[var(--border)]">
-          <h2 className="text-xs uppercase tracking-wider text-[var(--text-secondary)]">
-            Accounts
-          </h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs uppercase tracking-wider text-[var(--text-secondary)]">
+              Accounts
+            </h2>
+            {accounts.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleReconcile()}
+                disabled={reconcilingAccId !== null}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-[var(--surface-hover)] border border-[var(--border)] hover:bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 ${reconcilingAccId === "all" ? "animate-spin" : ""}`}
+                />
+                <span>Sync / Reconcile All</span>
+              </button>
+            )}
+          </div>
+
+          {reconcileSuccess && (
+            <div className="p-2.5 rounded-lg text-xs bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+              {reconcileSuccess}
+            </div>
+          )}
 
           {accounts.length > 0 && (
             <div className="divide-y divide-[var(--border)] border-t border-b border-[var(--border)]">
-              {accounts.map((a) => (
-                <div
-                  key={a.id}
-                  className="py-3 flex items-center justify-between gap-3"
-                >
-                  <div>
-                    <div className="text-sm font-medium">{a.name}</div>
-                    <div className="text-xs text-[var(--text-secondary)]">
-                      {a.bank_name || a.account_type.replace("_", " ")}
-                      {a.account_number_masked ? ` · ${a.account_number_masked}` : ""}
-                    </div>
+              {accounts.map((a) => {
+                const isEditing = editingAccId === a.id;
+                const isReconcilingThis = reconcilingAccId === a.id;
+                return (
+                  <div key={a.id} className="py-3">
+                    {isEditing ? (
+                      <div className="space-y-3 p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+                        <div className="text-xs font-medium text-[var(--text-secondary)]">
+                          Edit Account & Opening Balance
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div>
+                            <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                              Account Name
+                            </label>
+                            <input
+                              type="text"
+                              value={editAccName}
+                              onChange={(e) => setEditAccName(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--surface-hover)] border border-[var(--border)]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                              Bank Name
+                            </label>
+                            <input
+                              type="text"
+                              value={editAccBank}
+                              onChange={(e) => setEditAccBank(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--surface-hover)] border border-[var(--border)]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                              Opening Balance (₹)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={editAccOpening}
+                              onChange={(e) => setEditAccOpening(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--surface-hover)] border border-[var(--border)]"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={handleCancelEdit}
+                            disabled={savingEdit}
+                            className="px-2.5 py-1 text-xs rounded-md border border-[var(--border)] hover:bg-[var(--surface-hover)]"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEdit(a.id)}
+                            disabled={savingEdit}
+                            className="px-3 py-1 text-xs font-medium rounded-md bg-[var(--brand)] text-[var(--brand-fg)] hover:opacity-90 disabled:opacity-50"
+                          >
+                            {savingEdit ? "Saving..." : "Save Changes"}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-sm font-medium">{a.name}</div>
+                          <div className="text-xs text-[var(--text-secondary)] flex items-center gap-1.5 flex-wrap">
+                            <span>{a.bank_name || a.account_type.replace("_", " ")}</span>
+                            {a.account_number_masked && <span>· {a.account_number_masked}</span>}
+                            <span>· Opening: {formatINR(a.opening_balance ?? 0)}</span>
+                            {a.current_balance < 0 && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                                Unanchored opening balance
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span
+                            className={`text-sm font-medium tabular-nums ${
+                              a.current_balance < 0 ? "text-amber-400" : ""
+                            }`}
+                          >
+                            {formatINR(a.current_balance)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleReconcile(a.id)}
+                            disabled={reconcilingAccId !== null}
+                            aria-label={`Reconcile balance for ${a.name}`}
+                            title="Reconcile balance with statement snapshot"
+                            className="p-1.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 ${isReconcilingThis ? "animate-spin" : ""}`}
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleStartEdit(a)}
+                            aria-label={`Edit ${a.name}`}
+                            title="Edit account & opening balance"
+                            className="p-1.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAccount(a.id)}
+                            aria-label={`Delete ${a.name}`}
+                            className="p-1.5 text-[var(--text-tertiary)] hover:text-[var(--expense)]"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium tabular-nums">
-                      {formatINR(a.current_balance)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteAccount(a.id)}
-                      aria-label={`Delete ${a.name}`}
-                      className="p-1.5 text-[var(--text-tertiary)] hover:text-[var(--expense)]"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
