@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   Home,
   List,
+  ArrowLeftRight,
   Upload,
   BarChart2,
   MoreHorizontal,
@@ -15,6 +16,7 @@ import {
 const NAV_ITEMS = [
   { href: "/", label: "Home", icon: Home },
   { href: "/transactions", label: "Transactions", icon: List },
+  { href: "/transfers", label: "Transfers", icon: ArrowLeftRight },
   { href: "/import", label: "Import", icon: Upload },
   { href: "/analytics", label: "Analytics", icon: BarChart2 },
   { href: "/more", label: "More", icon: MoreHorizontal },
@@ -117,7 +119,7 @@ export function AppShell({
 
       {/* Mobile Bottom Navigation */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[var(--surface)]/95 backdrop-blur-sm border-t border-[var(--border)] safe-bottom">
-        <div className="grid grid-cols-5 h-16">
+        <div className="grid grid-cols-6 h-16">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active =

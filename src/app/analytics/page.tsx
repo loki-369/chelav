@@ -23,6 +23,8 @@ interface AnalyticsData {
   totalExpenses: number;
   totalDebits?: number;
   totalCredits?: number;
+  totalTransfersIn?: number;
+  totalTransfersOut?: number;
   netCashFlow: number;
   avgDailySpending: number;
   categoryBreakdown: { name: string; total: number }[];
@@ -200,6 +202,16 @@ export default function AnalyticsPage() {
                 </div>
               </div>
             </section>
+
+            {/* Internal Transfers Impact Callout */}
+            {((data.totalTransfersIn ?? 0) > 0 || (data.totalTransfersOut ?? 0) > 0) && (
+              <div className="px-4 py-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] flex items-center justify-between text-xs">
+                <span className="text-[var(--text-secondary)]">
+                  Internal transfers ({formatINR(data.totalTransfersIn || data.totalTransfersOut || 0)}) are neutralized and excluded from Income &amp; Expenses.
+                </span>
+                <span className="font-semibold text-[var(--text-primary)]">₹0.00 Net Impact</span>
+              </div>
+            )}
 
             {/* Factual Observations */}
             {data.observations.length > 0 && (

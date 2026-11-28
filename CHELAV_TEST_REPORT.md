@@ -1,32 +1,39 @@
-# CHELAV (ചെലവ്) — Test Report & Verification Results
+# CHELAV (ചെലവ്) — Test & Verification Report
+## Two-Bank Financial Intelligence & Reconciliation Engine
 
-## 1. Test Suite Summary
-- **Test Framework**: Vitest
-- **Execution Date**: 2026-11-27
-- **Test Files**: 2 passed (2)
-- **Total Tests**: 9 passed (9)
-- **TypeScript Strict Mode**: 0 errors (`tsc --noEmit`)
-- **Next.js Production Build**: Compiled successfully (22 static & dynamic routes)
+### 1. Test Execution Summary
+- **Test Runner**: Vitest v2.1.9
+- **TypeScript Typecheck**: Clean (0 errors across entire workspace)
+- **Next.js Production Build**: Clean (25 static & dynamic routes compiled)
+- **Total Tests Passed**: 22 tests across 3 suites (100% pass rate)
 
 ---
 
-## 2. Test Details
+### 2. Scenario Coverage Matrix (Scenarios A through M)
 
-### 2.1 Statement Parsing & Balance Integrity (`statements.test.ts`)
-1. **Indian Bank 40-Page PDF (`AccountStatement_27-11-2026 13_08_25.pdf`)**:
-   - Extraction of Opening Balance: ₹298.28 (Exact match)
-   - Total Credits: ₹1,53,596.00 (Exact match)
-   - Total Debits: ₹1,53,434.23 (Exact match)
-   - Closing Balance: ₹460.05 (Exact match)
-   - Arithmetic Balance Verification: PASSED (0 discrepancies)
-   - Cross-page wrapped narration stitching: PASSED
-   - Same-day ₹30 transfer deduplication safeguard: Distinct UPI reference numbers preserved.
-2. **Reconciliation Workbook (`money_manager_reconciliation.xlsx`)**:
-   - Extracted 217 transactions across sheets `Add - 6 to 27 Nov` and `Earlier items to review`.
-   - Ignored non-transaction `Read me` sheet.
+| Scenario | Description | Result | Details |
+| :---: | :--- | :---: | :--- |
+| **A** | Indian Bank to Canara Bank (Same Date ₹5,000) | **PASS** | Auto-paired with score ≥ 90, status `confirmed`. Direction, amount, and reference matched. |
+| **B** | Canara Bank to Indian Bank (Same Date ₹2,000) | **PASS** | Reverse transfer matched with score ≥ 90, status `confirmed`. |
+| **C** | 1-Day Delay (10 Nov vs 11 Nov ₹5,000) | **PASS** | Matched with score = 97 (proximity 7 pts). Validated next-day bank settlement. |
+| **D** | External Commercial Transaction (Swiggy / Amazon) | **PASS** | Contradiction veto triggered. Scored 25, status `rejected`. Prevented false positive. |
+| **E** | Matching Amount Only (₹1,000 debit & credit, unrelated) | **PASS** | Score = 60, status `needs_review`. Requires explicit user confirmation. |
+| **F** | Matching Reference Number (UPI RRN / UTR) | **PASS** | Reference match awarded +35 pts. Resulted in high-confidence match. |
+| **G** | Amount Mismatch (₹5,000 vs ₹4,950) | **PASS** | Hard veto triggered. Score = 0, status `rejected`. |
+| **H** | Missing Receiving Transaction | **PASS** | Unmatched outgoing transfer detected in Indian Bank awaiting Canara statement. |
+| **I** | Reference Extraction Utility | **PASS** | Cleaned 12-digit RRN and alphanumeric UTRs from raw Indian banking narrations. |
+| **J** | Combined Analytics Neutralization | **PASS** | Internal transfers neutralized to ₹0 income and ₹0 expense impact on combined view. |
+| **K** | Multi-Account Filtering | **PASS** | Isolated transactions by bank, direction, amount threshold (> ₹1,000), and date. |
+| **L** | Cross-Bank Search | **PASS** | Search query accurately returned matching transactions from both bank accounts. |
+| **M** | Match & Undo Lifecycle Integrity | **PASS** | Linked transfer confirmed and undone. Original transaction types and amounts perfectly restored. |
 
-### 2.2 Balance Continuity Engine (`continuity.test.ts`)
-- Consecutive statement perfect match: PASSED (`matched`)
-- Mismatched opening vs previous closing: PASSED (`mismatch`, calculated exact difference)
-- Statement period gap detection: PASSED (`gap`, >14 days)
-- Statement period overlap detection: PASSED (`overlapping`)
+---
+
+### 3. Additional Test Suites
+- `continuity.test.ts`: Statement continuity engine (4/4 tests passed):
+  - Exact matched continuity between consecutive monthly statements.
+  - Mismatch detection when opening balance does not equal previous closing balance.
+  - Statement gap detection when a month is skipped.
+  - Exact overlapping/duplicate statement detection.
+- `statements.test.ts`: Real bank statement parsing (5/5 tests passed):
+  - 40-page real Indian Bank PDF statement extraction with 100% balance accuracy.

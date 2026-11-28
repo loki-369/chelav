@@ -229,3 +229,55 @@ export interface ImportBatch {
   status: "pending" | "completed" | "failed";
   created_at: string;
 }
+
+export type TransferMatchStatus = "confirmed" | "suggested" | "rejected" | "needs_review";
+
+export interface TransferLink {
+  id: string;
+  user_id: string;
+  from_transaction_id: string;
+  to_transaction_id: string;
+  amount: number;
+  confidence_score: number;
+  confidence_level: ConfidenceLevel;
+  status: TransferMatchStatus;
+  match_reason: string | null;
+  date_difference_days: number;
+  matched_reference: string | null;
+  created_at: string;
+  updated_at: string;
+  from_transaction?: Transaction;
+  to_transaction?: Transaction;
+}
+
+export interface InternalTransferCandidate {
+  fromTx: Transaction;
+  toTx: Transaction;
+  amount: number;
+  confidenceScore: number;
+  confidenceLevel: ConfidenceLevel;
+  status: TransferMatchStatus;
+  matchReason: string;
+  dateDiffDays: number;
+  matchedReference: string | null;
+  signals: {
+    exactAmount: boolean;
+    referenceMatch: boolean;
+    ownAccountRelation: boolean;
+    directionCompatible: boolean;
+    dateProximityDays: number;
+    narrationKeywordMatched: boolean;
+    contradictoryEvidence: boolean;
+    contradictoryReason?: string;
+  };
+}
+
+export interface SavedFilter {
+  id: string;
+  user_id: string;
+  name: string;
+  filter_criteria: Record<string, unknown>;
+  is_favorite: boolean;
+  created_at: string;
+  updated_at: string;
+}

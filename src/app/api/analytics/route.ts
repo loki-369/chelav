@@ -115,16 +115,18 @@ export async function GET(request: Request) {
   let totalExpenses = 0;
   let totalDebits = 0;
   let totalCredits = 0;
+  let totalTransfersIn = 0;
+  let totalTransfersOut = 0;
 
   const byCategory = new Map<string, number>();
   const byDay = new Map<string, number>();
   const byMerchant = new Map<string, { total: number; count: number }>();
-  const byAccountMetrics = new Map<string, { income: number; expenses: number; txCount: number }>();
+  const byAccountMetrics = new Map<string, { income: number; expenses: number; transfersIn: number; transfersOut: number; txCount: number }>();
 
   for (const row of rows) {
     const amt = Number(row.amount);
     const accId = row.account_id;
-    const accPrev = byAccountMetrics.get(accId) ?? { income: 0, expenses: 0, txCount: 0 };
+    const accPrev = byAccountMetrics.get(accId) ?? { income: 0, expenses: 0, transfersIn: 0, transfersOut: 0, txCount: 0 };
     accPrev.txCount++;
 
     if (row.direction === "credit") {
@@ -133,9 +135,21 @@ export async function GET(request: Request) {
       totalDebits = roundMoney(totalDebits + amt);
     }
 
+    if (row.tx_type === "internal_transfer") {
+      if (row.direction === "credit") {
+        totalTransfersIn = roundMoney(totalTransfersIn + amt);
+        accPrev.transfersIn = roundMoney(accPrev.transfersIn + amt);
+      } else {
+        totalTransfersOut = roundMoney(totalTransfersOut + amt);
+        accPrev.transfersOut = roundMoney(accPrev.transfersOut + amt);
+      }
+      byAccountMetrics.set(accId, accPrev);
+      continue; // Internal transfers are neutralized from combined income & expenses
+    }
+
     if (NON_EXPENSE_TYPES.has(row.tx_type)) {
       byAccountMetrics.set(accId, accPrev);
-      continue; // Never count internal transfers as income/expenses in consolidated analytics
+      continue;
     }
 
     if (row.direction === "credit") {
@@ -264,6 +278,8 @@ export async function GET(request: Request) {
     totalExpenses,
     totalDebits,
     totalCredits,
+    totalTransfersIn,
+    totalTransfersOut,
     netCashFlow: roundMoney(totalIncome - totalExpenses),
     avgDailySpending,
     categoryBreakdown,

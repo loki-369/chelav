@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Upload, ChevronDown, ChevronUp } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Upload, ChevronDown, ChevronUp } from "lucide-react";
 import {
   ResponsiveContainer,
   BarChart,
@@ -19,6 +19,10 @@ interface AnalyticsSummary {
   consolidatedBalance: number;
   totalIncome: number;
   totalExpenses: number;
+  totalDebits?: number;
+  totalCredits?: number;
+  totalTransfersIn?: number;
+  totalTransfersOut?: number;
   netCashFlow: number;
   categoryBreakdown: { name: string; total: number }[];
   dailySpending: { date: string; total: number }[];
@@ -146,6 +150,68 @@ export default function HomePage() {
         </div>
       ) : (
         <div className="space-y-7">
+          {/* Bank Pill Selector (Combined, Indian Bank, Canara Bank, etc.) */}
+          {summary?.banks && summary.banks.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedBankId("");
+                  setSelectedAccountId("");
+                }}
+                className={`px-3 py-1 text-xs rounded-full border transition-colors font-medium whitespace-nowrap ${
+                  !selectedBankId && !selectedAccountId
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
+                    : "border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Combined View
+              </button>
+              {summary.banks.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedBankId(b.id);
+                    setSelectedAccountId("");
+                  }}
+                  className={`px-3 py-1 text-xs rounded-full border transition-colors font-medium whitespace-nowrap ${
+                    selectedBankId === b.id
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent"
+                      : "border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {b.name}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Transfer Intelligence Banner */}
+          {((summary?.totalTransfersIn ?? 0) > 0 || (summary?.totalTransfersOut ?? 0) > 0) && (
+            <Link
+              href="/transfers"
+              className="flex items-center justify-between p-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)] transition-colors text-xs"
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-[var(--surface-subtle)] flex items-center justify-center shrink-0">
+                  <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--accent)]" />
+                </div>
+                <div>
+                  <span className="font-medium text-[var(--text-primary)]">
+                    Internal transfers active
+                  </span>
+                  <span className="text-[var(--text-secondary)] ml-1.5">
+                    ({formatINR(summary?.totalTransfersIn || summary?.totalTransfersOut || 0)} moved · ₹0 net impact)
+                  </span>
+                </div>
+              </div>
+              <span className="text-xs text-[var(--accent)] font-medium inline-flex items-center gap-1 shrink-0">
+                Manage <ArrowRight className="w-3 h-3" />
+              </span>
+            </Link>
+          )}
+
           {/* Available Balance */}
           <section className="pb-6 border-b border-[var(--border)]">
             <div className="flex items-center justify-between">

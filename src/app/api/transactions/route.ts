@@ -33,20 +33,48 @@ export async function GET(request: Request) {
   const pageSize = Math.min(100, Math.max(10, Number(searchParams.get("pageSize") || "30")));
   const search = searchParams.get("search")?.trim() || "";
   const month = searchParams.get("month")?.trim() || ""; // YYYY-MM
+  const startDateParam = searchParams.get("startDate")?.trim() || "";
+  const endDateParam = searchParams.get("endDate")?.trim() || "";
   const categoryId = searchParams.get("categoryId")?.trim() || "";
   const accountId = searchParams.get("accountId")?.trim() || "";
+  const accountIds = searchParams.get("accountIds")?.split(",").map((s) => s.trim()).filter(Boolean) || [];
+  const bankId = searchParams.get("bankId")?.trim() || "";
   const txType = searchParams.get("txType")?.trim() || "";
+  const direction = searchParams.get("direction")?.trim() || ""; // debit | credit
+  const amountMin = searchParams.get("amountMin") ? Number(searchParams.get("amountMin")) : null;
+  const amountMax = searchParams.get("amountMax") ? Number(searchParams.get("amountMax")) : null;
+  const amountExact = searchParams.get("amountExact") ? Number(searchParams.get("amountExact")) : null;
+  const hasReference = searchParams.get("hasReference"); // true | false
+  const confidenceLevel = searchParams.get("confidenceLevel")?.trim() || "";
   const sort = searchParams.get("sort") === "amount_desc" ? "amount_desc" : "date_desc";
+
+  // If bankId is specified, resolve all account IDs under that bank
+  let scopedAccountIds: string[] = [];
+  if (accountIds.length > 0) {
+    scopedAccountIds = accountIds;
+  } else if (accountId) {
+    scopedAccountIds = [accountId];
+  } else if (bankId) {
+    const { data: bankAccounts } = await supabase
+      .from("accounts")
+      .select("id")
+      .eq("user_id", user.id)
+      .eq("bank_id", bankId);
+    scopedAccountIds = (bankAccounts ?? []).map((a) => a.id);
+  }
 
   let query = supabase
     .from("transactions")
     .select(
-      "*, categories(name), accounts(name)",
+      "*, categories(name), accounts(name, bank_name)",
       { count: "exact" }
     )
     .eq("user_id", user.id);
 
-  if (month && /^\d{4}-\d{2}$/.test(month)) {
+  // Date filters: custom range vs month vs preset
+  if (startDateParam && endDateParam) {
+    query = query.gte("tx_date", startDateParam).lte("tx_date", endDateParam);
+  } else if (month && /^\d{4}-\d{2}$/.test(month)) {
     const [y, m] = month.split("-").map(Number);
     const start = `${month}-01`;
     const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -54,13 +82,44 @@ export async function GET(request: Request) {
     query = query.gte("tx_date", start).lte("tx_date", end);
   }
 
+  // Account / Bank filter
+  if (scopedAccountIds.length > 0) {
+    query = query.in("account_id", scopedAccountIds);
+  } else if (bankId) {
+    // Bank selected with 0 accounts
+    query = query.eq("account_id", "00000000-0000-0000-0000-000000000000");
+  }
+
+  // Direction filter
+  if (direction === "debit" || direction === "credit") {
+    query = query.eq("direction", direction);
+  }
+
+  // Amount filters
+  if (amountExact !== null && !isNaN(amountExact)) {
+    query = query.eq("amount", roundMoney(amountExact));
+  } else {
+    if (amountMin !== null && !isNaN(amountMin)) query = query.gte("amount", roundMoney(amountMin));
+    if (amountMax !== null && !isNaN(amountMax)) query = query.lte("amount", roundMoney(amountMax));
+  }
+
+  // Category & Type filters
   if (categoryId) query = query.eq("category_id", categoryId);
-  if (accountId) query = query.eq("account_id", accountId);
   if (txType) query = query.eq("tx_type", txType);
+  if (confidenceLevel) query = query.eq("confidence_level", confidenceLevel);
+
+  // Reference number presence
+  if (hasReference === "true") {
+    query = query.not("reference_number", "is", null).neq("reference_number", "");
+  } else if (hasReference === "false") {
+    query = query.or("reference_number.is.null,reference_number.eq.''");
+  }
+
+  // Global search across description, merchant, narration, and reference number
   if (search) {
     const safe = search.replace(/[%_,]/g, "");
     query = query.or(
-      `description.ilike.%${safe}%,merchant_name.ilike.%${safe}%,original_narration.ilike.%${safe}%`
+      `description.ilike.%${safe}%,merchant_name.ilike.%${safe}%,original_narration.ilike.%${safe}%,reference_number.ilike.%${safe}%`
     );
   }
 
@@ -83,7 +142,8 @@ export async function GET(request: Request) {
     amount: Number(row.amount),
     running_balance: row.running_balance !== null ? Number(row.running_balance) : null,
     category_name: (row.categories as { name?: string } | null)?.name ?? "Uncategorised",
-    account_name: (row.accounts as { name?: string } | null)?.name ?? "",
+    account_name: (row.accounts as { name?: string; bank_name?: string } | null)?.name ?? "",
+    bank_name: (row.accounts as { name?: string; bank_name?: string } | null)?.bank_name ?? "",
   }));
 
   return NextResponse.json({

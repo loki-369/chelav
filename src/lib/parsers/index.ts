@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { classifyTransaction, toConfidenceLevel } from "@/lib/categorizer/engine";
 import { isIndianBankStatement, parseIndianBankText, type RawParseOutput } from "@/lib/parsers/indian-bank-pdf";
+import { isCanaraBankStatement, parseCanaraBankText } from "@/lib/parsers/canara-bank-pdf";
 import { parseGenericBankPdfText } from "@/lib/parsers/generic-pdf";
 import { parseCsvBuffer, parseXlsxBuffer } from "@/lib/parsers/spreadsheet";
 import { computeDedupHash } from "@/lib/parsers/normalizer";
@@ -71,6 +72,8 @@ export async function parseStatementFile(params: {
 
     if (isIndianBankStatement(text)) {
       raw = parseIndianBankText(text, pdfData.numpages);
+    } else if (isCanaraBankStatement(text)) {
+      raw = parseCanaraBankText(text, pdfData.numpages);
     } else {
       raw = parseGenericBankPdfText(text, pdfData.numpages);
     }
