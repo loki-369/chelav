@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { roundMoney } from "@/lib/format";
+import { reconcileAccountBalances } from "@/lib/reconciliation/account-balance";
 
 const NON_EXPENSE_TYPES = new Set([
   "internal_transfer",
@@ -71,6 +72,34 @@ export async function GET(request: Request) {
     rawAccounts = (fallbackAccounts.data ?? []) as typeof rawAccounts;
   } else {
     rawAccounts = (accountsQuery.data ?? []) as typeof rawAccounts;
+  }
+
+  // Auto-heal: If any account has negative balance or unanchored opening balance (0),
+  // reconcile against statement snapshots / transactions ledger immediately
+  const hasUnreconciledAccount = rawAccounts.some(
+    (a) => Number(a.current_balance) < 0 || Number(a.opening_balance) === 0
+  );
+
+  if (hasUnreconciledAccount) {
+    try {
+      const reconciled = await reconcileAccountBalances(supabase, user.id);
+      if (reconciled.length > 0) {
+        const recMap = new Map(reconciled.map((r) => [r.accountId, r]));
+        rawAccounts = rawAccounts.map((a) => {
+          const rec = recMap.get(a.id);
+          if (rec) {
+            return {
+              ...a,
+              current_balance: rec.reconciledBalance,
+              opening_balance: rec.openingBalance,
+            };
+          }
+          return a;
+        });
+      }
+    } catch {
+      // safe fallback
+    }
   }
 
   const banksRes = await supabase

@@ -64,7 +64,22 @@ export default function HomePage() {
         fetch("/api/categories"),
       ]);
 
-      if (anaRes.ok) setSummary(await anaRes.json());
+      if (anaRes.ok) {
+        const sumData = await anaRes.json();
+        setSummary(sumData);
+        if (sumData?.consolidatedBalance < 0) {
+          fetch("/api/accounts/reconcile", { method: "POST" })
+            .then((r) => r.json())
+            .then((d) => {
+              if (d?.success) {
+                fetch(`/api/analytics?${anaParams.toString()}`)
+                  .then((r) => r.json())
+                  .then((fresh) => setSummary(fresh));
+              }
+            })
+            .catch(() => {});
+        }
+      }
       if (txRes.ok) {
         const d = await txRes.json();
         setRecentTx(d.transactions ?? []);

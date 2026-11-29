@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { reconcileAccountBalances } from "@/lib/reconciliation/account-balance";
 
 const CreateAccountSchema = z.object({
   name: z.string().min(1).max(80),
@@ -107,7 +108,35 @@ export async function GET(request: Request) {
     }
   }
 
-  const accounts = (data ?? []).map((row) => ({
+  // Auto-heal accounts with negative balance or unanchored opening balance
+  let accountsRows = data ?? [];
+  const needsReconcile = accountsRows.some(
+    (r) => Number((r as Record<string, unknown>).current_balance) < 0 || Number((r as Record<string, unknown>).opening_balance) === 0
+  );
+
+  if (needsReconcile) {
+    try {
+      const reconciled = await reconcileAccountBalances(supabase, user.id);
+      if (reconciled.length > 0) {
+        const recMap = new Map(reconciled.map((r) => [r.accountId, r]));
+        accountsRows = accountsRows.map((r) => {
+          const rec = recMap.get((r as { id: string }).id);
+          if (rec) {
+            return {
+              ...r,
+              current_balance: rec.reconciledBalance,
+              opening_balance: rec.openingBalance,
+            };
+          }
+          return r;
+        });
+      }
+    } catch {
+      // safe fallback
+    }
+  }
+
+  const accounts = accountsRows.map((row) => ({
     ...row,
     bank: (row as Record<string, unknown>).banks || null,
     bank_name:
