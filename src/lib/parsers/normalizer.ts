@@ -47,8 +47,8 @@ export function parseFlexibleDate(input: unknown): string | null {
     return `${isoMatch[1]}-${isoMatch[2].padStart(2, "0")}-${isoMatch[3].padStart(2, "0")}`;
   }
 
-  // DD MMM YYYY (e.g., 20 Oct 2026)
-  const dMonY = s.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})$/);
+  // DD MMM YYYY (e.g., 20 Oct 2026, 01-Oct-2026, 29-Nov-2026)
+  const dMonY = s.match(/^(\d{1,2})[-/\s]+([A-Za-z]{3,9})[-/\s]+(\d{4})$/);
   if (dMonY) {
     const mon = MONTHS[dMonY[2].slice(0, 3).toLowerCase()];
     if (mon) {
@@ -99,8 +99,18 @@ export function extractUpiVpa(narration: string): string | null {
  * Extracts UPI / bank reference number (e.g. /UPI/629382054096/ or BNA SEQ NO4790).
  */
 export function extractReferenceNumber(narration: string): string | null {
-  const noSpaces = narration.replace(/\r?\n/g, "");
-  const upiMatch = noSpaces.match(/\/UPI\/(\d{8,16})\b/i);
+  const noSpaces = narration.replace(/\r?\n/g, " ");
+
+  // Canara / Indian Bank Chq number: Chq: 183017729364
+  const chqMatch = noSpaces.match(/\bChq\s*[:\-]?\s*(\d{8,16})\b/i);
+  if (chqMatch) return chqMatch[1];
+
+  // UPI with CR/DR: UPI/CR/183017729364/ or UPI/DR/135151526957/
+  const upiCrDrMatch = noSpaces.match(/UPI\/(?:CR|DR)\/(\d{8,16})\b/i);
+  if (upiCrDrMatch) return upiCrDrMatch[1];
+
+  // Standard UPI: /UPI/183017729364/ or UPI/183017729364/
+  const upiMatch = noSpaces.match(/\/?UPI\/(\d{8,16})\b/i);
   if (upiMatch) return upiMatch[1];
 
   const bnaMatch = noSpaces.match(/BNA\s*SEQ\s*NO\s*(\d+)/i);
@@ -109,14 +119,26 @@ export function extractReferenceNumber(narration: string): string | null {
   const impsMatch = noSpaces.match(/\b(?:IMPS|NEFT|RTGS)\/([A-Za-z0-9]{6,22})/i);
   if (impsMatch) return impsMatch[1];
 
+  // Standalone 12-digit UPI RRN
+  if (/UPI/i.test(noSpaces)) {
+    const rrnMatch = noSpaces.match(/\b(\d{12})\b/);
+    if (rrnMatch) return rrnMatch[1];
+  }
+
   return null;
 }
 
 /**
- * Extracts a clean merchant/payee name from Indian Bank or generic UPI narration.
+ * Extracts a clean merchant/payee name from Indian Bank, Canara Bank, or generic UPI narration.
  */
 export function extractMerchantName(narration: string): string {
   const flat = narration.replace(/\r?\n/g, "").replace(/\s+/g, " ").trim();
+
+  // Canara Bank UPI format: UPI/CR/183017729364/MR ISHAL /IDIB/...
+  const canaraUpiMatch = flat.match(/UPI\/(?:CR|DR)\/\d+\/([^/]+)/i);
+  if (canaraUpiMatch) {
+    return cleanPayeeName(canaraUpiMatch[1]);
+  }
 
   // Indian Bank UPI format: IFSC/PAYEE NAME/XXXXX12345/vpa/UPI/ref/...
   const parts = flat.split("/").map((p) => p.trim()).filter(Boolean);
