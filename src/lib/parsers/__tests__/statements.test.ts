@@ -434,4 +434,26 @@ Closing Balance 7,562.98
     expect(tx25.direction).toBe("credit");
     expect(tx25.runningBalance).toBe(7562.98);
   });
+
+  it("extracts real binary e-Passbook-2026-11-29-13-23-41-PM.pdf file with 25 transactions and exact balance", async () => {
+    const canaraPath = path.join(WORKSPACE_ROOT, "e-Passbook-2026-11-29-13-23-41-PM.pdf");
+    if (!fs.existsSync(canaraPath)) return;
+    const buffer = fs.readFileSync(canaraPath);
+    const result = await parseStatementFile({
+      buffer,
+      fileName: "e-Passbook-2026-11-29-13-23-41-PM.pdf",
+    });
+
+    expect(result.metadata.bankName).toBe("Canara Bank");
+    expect(result.metadata.accountNumberMasked).toBe("••••3222");
+    expect(result.metadata.openingBalance).toBe(53.98);
+    expect(result.metadata.closingBalance).toBe(7562.98);
+    expect(result.metadata.periodStart).toBe("2026-10-01");
+    expect(result.metadata.periodEnd).toBe("2026-11-29");
+    expect(result.transactions).toHaveLength(25);
+    expect(result.metadata.totalCredits).toBe(19060.00);
+    expect(result.metadata.totalDebits).toBe(11551.00);
+    expect(result.balanceCheck.passed).toBe(true);
+    expect(result.balanceCheck.discrepanciesCount).toBe(0);
+  });
 });

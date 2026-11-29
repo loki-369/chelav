@@ -146,7 +146,7 @@ export function parseCanaraBankText(
 
     // Filter out standard page headers and footers
     if (
-      /^(?:Date\s+Particulars|Opening\s*Balance|Closing\s*Balance|Statement\s+for\s+A\/c|Customer\s+Id|Name\s+[A-Z]|Branch\s+|Product\s+|IFSC\s+|page\s+\d+|DISCLAIMER|UNLESS\s+THE|BEWARE\s+OF|IMB\s+USERS|CHANGE\s+IN|DO\s+NOT\s+SHARE|Details\s+of|The\s+Banking|COMPUTER\s+OUTPUT|-+\s*END)/i.test(
+      /^(?:Date\s*Particulars|Opening\s*Balance|Closing\s*Balance|Statement\s+for\s+A\/c|Customer\s+Id|Name\s+[A-Z]|Branch\s+|Product\s+|IFSC\s+|page\s+\d+|DISCLAIMER|UNLESS\s+THE|BEWARE\s+OF|IMB\s+USERS|CHANGE\s+IN|DO\s+NOT\s+SHARE|Details\s+of|The\s+Banking|COMPUTER\s+OUTPUT|-+\s*END)/i.test(
         line
       )
     ) {
@@ -188,9 +188,9 @@ export function parseCanaraBankText(
 
     if (!currentTx) continue;
 
-    // Check if line is a pure amounts line: e.g. "4,100.00 4,153.98" or "4,100.00 0.00 4,153.98"
+    // Check if line is a pure amounts line: e.g. "4,100.00 4,153.98" or "4,100.004,153.98" or "4,100.00 0.00 4,153.98"
     const pureAmountsMatch = line.match(
-      /^([\d,]+\.\d{2})(?:\s+([\d,]+\.\d{2}))(?:\s+([\d,]+\.\d{2}))?\s*(?:Cr|Dr)?$/i
+      /^([\d,]+\.\d{2})\s*([\d,]+\.\d{2})\s*(?:([\d,]+\.\d{2})\s*)?(?:Cr|Dr)?$/i
     );
 
     if (pureAmountsMatch) {
@@ -216,9 +216,9 @@ export function parseCanaraBankText(
       continue;
     }
 
-    // Check if line has trailing amounts after text (e.g. "Chq: 183017729364 4,100.00 4,153.98")
+    // Check if line has trailing amounts after text (e.g. "Chq: 183017729364 4,100.00 4,153.98" or "Chq: 183017729364 4,100.004,153.98")
     const trailingAmountsMatch = line.match(
-      /^(.+?)\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s*(?:Cr|Dr)?$/i
+      /^(.+?)\s*([\d,]+\.\d{2})\s*([\d,]+\.\d{2})\s*(?:Cr|Dr)?$/i
     );
     if (trailingAmountsMatch) {
       const leadingText = trailingAmountsMatch[1].trim();
